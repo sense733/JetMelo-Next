@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -124,6 +125,60 @@ private fun defaultPopExitTransition(): ExitTransition =
         targetAlpha = 0f
     )
 
+private fun NavBackStackEntry.isSearchRoute(): Boolean =
+    destination.hasRoute<SearchNav>() || destination.route == Screen.Search.route
+
+private fun homeToSearchExitTransition(): ExitTransition =
+    fadeOut(
+        animationSpec = tween(
+            durationMillis = 360,
+            delayMillis = 60,
+            easing = ExpandingSearchEasing
+        ),
+        targetAlpha = 0f
+    )
+
+private fun homeFromSearchPopEnterTransition(): EnterTransition =
+    fadeIn(
+        animationSpec = tween(
+            durationMillis = 280,
+            easing = ExpandingSearchEasing
+        ),
+        initialAlpha = 0f
+    )
+
+private fun searchFromHomeEnterTransition(): EnterTransition =
+    fadeIn(
+        animationSpec = tween(
+            durationMillis = 240,
+            delayMillis = 40,
+            easing = ExpandingSearchEasing
+        )
+    )
+
+private fun searchToHomePopExitTransition(): ExitTransition =
+    fadeOut(
+        animationSpec = tween(
+            durationMillis = 320,
+            delayMillis = 60,
+            easing = ExpandingSearchEasing
+        )
+    )
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.searchEnterTransition(): EnterTransition =
+    if (initialState.destination.route == Screen.Home.route) {
+        searchFromHomeEnterTransition()
+    } else {
+        defaultEnterTransition()
+    }
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.searchPopExitTransition(): ExitTransition =
+    if (targetState.destination.route == Screen.Home.route) {
+        searchToHomePopExitTransition()
+    } else {
+        defaultPopExitTransition()
+    }
+
 private fun NavGraphBuilder.tabComposable(
     route: String,
     content: @Composable AnimatedContentScope.(NavBackStackEntry) -> Unit
@@ -134,10 +189,18 @@ private fun NavGraphBuilder.tabComposable(
             tabSlideDirection()?.let(::tabEnterTransition) ?: defaultEnterTransition()
         },
         exitTransition = {
-            tabSlideDirection()?.let(::tabExitTransition) ?: defaultExitTransition()
+            if (initialState.destination.route == Screen.Home.route && targetState.isSearchRoute()) {
+                homeToSearchExitTransition()
+            } else {
+                tabSlideDirection()?.let(::tabExitTransition) ?: defaultExitTransition()
+            }
         },
         popEnterTransition = {
-            tabSlideDirection()?.let(::tabEnterTransition) ?: defaultPopEnterTransition()
+            if (targetState.destination.route == Screen.Home.route && initialState.isSearchRoute()) {
+                homeFromSearchPopEnterTransition()
+            } else {
+                tabSlideDirection()?.let(::tabEnterTransition) ?: defaultPopEnterTransition()
+            }
         },
         popExitTransition = {
             tabSlideDirection()?.let(::tabExitTransition) ?: defaultPopExitTransition()
@@ -196,10 +259,32 @@ fun NavGraph(
                 )
             }
             composable(Screen.Login.route) { LoginScreen(navController = navController) }
-            composable(Screen.Search.route) {
+            composable(
+                route = Screen.Search.route,
+                enterTransition = { searchEnterTransition() },
+                popExitTransition = { searchPopExitTransition() }
+            ) {
                 SearchScreen(
                     navController = navController,
-                    bottomContentPadding = subpagePadding
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedContentScope = this@composable,
+                    bottomContentPadding = subpagePadding,
+                    fromHomeExpandingBar = false
+                )
+            }
+            composable<SearchNav>(
+                enterTransition = { searchEnterTransition() },
+                popExitTransition = { searchPopExitTransition() }
+            ) { backStackEntry ->
+                val nav = backStackEntry.toRoute<SearchNav>()
+                SearchScreen(
+                    navController = navController,
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedContentScope = this@composable,
+                    bottomContentPadding = subpagePadding,
+                    initialQuery = nav.initialQuery,
+                    autoSubmit = nav.autoSubmit,
+                    fromHomeExpandingBar = nav.fromHomeExpandingBar
                 )
             }
             composable<PlaylistNav> { backStackEntry ->

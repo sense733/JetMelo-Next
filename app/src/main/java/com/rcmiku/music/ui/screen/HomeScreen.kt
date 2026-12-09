@@ -3,6 +3,11 @@ package com.rcmiku.music.ui.screen
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -26,7 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +58,7 @@ import com.rcmiku.music.ui.design.PaletteExtractor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -62,7 +67,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
+import androidx.navigation.compose.currentBackStackEntryAsState
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.rcmiku.music.LocalPlayerController
@@ -74,6 +81,7 @@ import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
+import com.rcmiku.music.ui.components.ExpandingSearchTrigger
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.design.DailySongsGridSkeleton
@@ -81,9 +89,15 @@ import com.rcmiku.music.ui.design.PlaylistsRowSkeleton
 import com.rcmiku.music.ui.design.SectionHeader
 import com.rcmiku.music.ui.design.ShimmerAsyncImage
 import com.rcmiku.music.ui.design.SkeletonBlurInBox
+import com.rcmiku.music.ui.navigation.ExpandingSearchEasing
 import com.rcmiku.music.ui.navigation.JetMeloBoundsTransform
 import com.rcmiku.music.ui.navigation.PlaylistNav
+import com.rcmiku.music.ui.navigation.SEARCH_SPRING_DAMPING
+import com.rcmiku.music.ui.navigation.SEARCH_SPRING_STIFFNESS
+import com.rcmiku.music.ui.navigation.SHARED_SEARCH_BAR_KEY
 import com.rcmiku.music.ui.navigation.Screen
+import com.rcmiku.music.ui.navigation.SearchBarBoundsTransform
+import com.rcmiku.music.ui.navigation.SearchNav
 import com.rcmiku.music.ui.theme.JetMeloShapes
 import com.rcmiku.music.utils.ImagePreloadUtil
 import com.rcmiku.music.utils.formatPlayCount
@@ -92,7 +106,6 @@ import com.rcmiku.music.viewModel.HomeScreenViewModel
 import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import java.util.Calendar
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class)
@@ -115,6 +128,38 @@ fun HomeScreen(
     val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val isCurrentSearch = currentBackStackEntry?.destination?.hasRoute<SearchNav>() == true ||
+        currentBackStackEntry?.destination?.route == Screen.Search.route
+    var returnFromSearchPending by rememberSaveable { mutableStateOf(false) }
+    val morphAnimatable = remember {
+        Animatable(if (returnFromSearchPending && !isCurrentSearch) 1f else 0f)
+    }
+    val isSearchMorph = isCurrentSearch || returnFromSearchPending
+    val searchMorphProgress = morphAnimatable.value
+
+    LaunchedEffect(isCurrentSearch, returnFromSearchPending) {
+        if (isCurrentSearch) {
+            morphAnimatable.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = SEARCH_SPRING_DAMPING,
+                    stiffness = SEARCH_SPRING_STIFFNESS
+                )
+            )
+        } else if (returnFromSearchPending) {
+            morphAnimatable.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = SEARCH_SPRING_DAMPING,
+                    stiffness = SEARCH_SPRING_STIFFNESS
+                )
+            )
+            returnFromSearchPending = false
+        } else if (morphAnimatable.value != 0f) {
+            morphAnimatable.snapTo(0f)
+        }
+    }
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val state = rememberPullToRefreshState()
@@ -141,18 +186,58 @@ fun HomeScreen(
                     title = {
                         Text(
                             text = greeting,
+                            modifier = Modifier
+                                .renderInSharedTransitionScopeOverlay(
+                                    renderInOverlay = { isTransitionActive && isSearchMorph },
+                                    zIndexInOverlay = 1f
+                                )
+                                .graphicsLayer {
+                                    translationX = -220.dp.toPx() * searchMorphProgress
+                                    alpha = (1f - searchMorphProgress * 1.15f).coerceIn(0f, 1f)
+                                },
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Black
                         )
                     },
                     actions = {
-                        IconButton(onClick = { navController.navigate(Screen.Search.route) }) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = stringResource(R.string.search)
+                        ExpandingSearchTrigger(
+                            onClick = {
+                                returnFromSearchPending = true
+                                navController.navigate(SearchNav(fromHomeExpandingBar = true))
+                            },
+                            containerReveal = (searchMorphProgress * 3f).coerceIn(0f, 1f),
+                            modifier = Modifier.sharedBounds(
+                                sharedTransitionScope.rememberSharedContentState(key = SHARED_SEARCH_BAR_KEY),
+                                animatedVisibilityScope = animatedContentScope,
+                                enter = fadeIn(
+                                    tween(
+                                        durationMillis = 220,
+                                        delayMillis = 40,
+                                        easing = ExpandingSearchEasing
+                                    )
+                                ),
+                                exit = fadeOut(
+                                    tween(
+                                        durationMillis = 140,
+                                        easing = ExpandingSearchEasing
+                                    )
+                                ),
+                                boundsTransform = SearchBarBoundsTransform,
+                                zIndexInOverlay = 2f,
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                                clipInOverlayDuringTransition = OverlayClip(JetMeloShapes.full)
                             )
-                        }
-                        IconButton(onClick = { navController.navigate(Screen.Settings.route) }) {
+                        )
+                        IconButton(
+                            onClick = { navController.navigate(Screen.Settings.route) },
+                            modifier = Modifier.graphicsLayer {
+                                translationX = 56.dp.toPx() * searchMorphProgress
+                                val s = (1f - 0.25f * searchMorphProgress).coerceIn(0.6f, 1.05f)
+                                scaleX = s
+                                scaleY = s
+                                alpha = (1f - searchMorphProgress * 1.6f).coerceIn(0f, 1f)
+                            }
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.Settings,
                                 contentDescription = stringResource(R.string.settings)
@@ -165,7 +250,14 @@ fun HomeScreen(
             PullToRefreshBox(
                 modifier = Modifier
                     .padding(top = padding.calculateTopPadding())
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = 32.dp.toPx() * searchMorphProgress
+                        val s = (1f - 0.04f * searchMorphProgress).coerceIn(0.92f, 1.02f)
+                        scaleX = s
+                        scaleY = s
+                        alpha = (1f - searchMorphProgress * 1.25f).coerceIn(0f, 1f)
+                    },
                 state = state,
                 isRefreshing = isRefreshing,
                 onRefresh = onRefresh,

@@ -51,3 +51,10 @@ data class UserPlayListNav(val userId: Long, val type: String) {
         const val TYPE_COLLECT = "collect"
     }
 }
+
+@Serializable
+data class SearchNav(
+    val initialQuery: String = "",
+    val autoSubmit: Boolean = false,
+    val fromHomeExpandingBar: Boolean = false
+)
