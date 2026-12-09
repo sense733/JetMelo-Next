@@ -1,8 +1,10 @@
 package com.rcmiku.music.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.basicMarquee
@@ -16,9 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +42,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player.STATE_READY
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -53,17 +59,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.size.Size
+import coil3.size.Size as CoilSize
 import com.rcmiku.music.R
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.ui.design.LocalArtworkColors
-import com.rcmiku.music.ui.icons.Pause
-import com.rcmiku.music.ui.icons.PlayArrow
-import com.rcmiku.music.ui.icons.SkipNext
+import com.rcmiku.music.ui.design.rememberPlayerContentColors
+import com.rcmiku.music.ui.icons.PauseFill
+import com.rcmiku.music.ui.icons.PlayArrowFill
+import com.rcmiku.music.ui.icons.SkipNextFill
 import com.rcmiku.music.ui.theme.JetMeloShapes
-import com.rcmiku.music.ui.theme.MiniPlayerProgressColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -80,7 +86,6 @@ fun MiniPlayer(
 ) {
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
-    val artworkColors = LocalArtworkColors.current
 
     val showMiniPlayer = (playerState?.timeline?.windowCount ?: 0) != 0
 
@@ -88,8 +93,8 @@ fun MiniPlayer(
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .height(MiniPlayerHeight - 12.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .height(MiniPlayerHeight)
                 .shadow(elevation = 6.dp, shape = JetMeloShapes.medium)
                 .clip(JetMeloShapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -126,56 +131,22 @@ fun MiniPlayer(
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                MiniPlayerControls(
+                    isPlaying = playerState?.isPlaying == true,
+                    onTogglePlayPause = {
+                        if (playerState?.isPlaying == true) {
+                            mediaController?.pause()
+                        } else {
+                            mediaController?.play()
+                        }
+                    },
+                    onSkipNext = { mediaController?.seekToNext() },
                     modifier = Modifier.graphicsLayer {
                         alpha = controlsAlpha
                         translationY = controlsOffsetY.toPx()
                     }
-                ) {
-                    IconButton(
-                        onClick = {
-                            if (playerState?.isPlaying == true)
-                                mediaController?.pause()
-                            else
-                                mediaController?.play()
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (playerState?.isPlaying == true) Pause else PlayArrow,
-                            contentDescription = stringResource(if (playerState?.isPlaying == true) R.string.pause else R.string.play),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            mediaController?.seekToNext()
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = SkipNext,
-                            contentDescription = "下一首",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
+                )
             }
-
-            MiniPlayerProgressBar(
-                accentColor = MiniPlayerProgressColor,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 60.dp, end = 12.dp)
-                    .height(2.5.dp)
-                    .align(Alignment.BottomCenter)
-                    .graphicsLayer {
-                        alpha = controlsAlpha
-                    }
-            )
         }
     }
 }
@@ -196,7 +167,7 @@ fun MiniMediaInfo(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .onGloballyPositioned { coords ->
                     if (coords.isAttached) {
                         onArtworkPositioned?.invoke(coords.boundsInRoot())
@@ -210,7 +181,7 @@ fun MiniMediaInfo(
                     val key = artworkUri?.toString()
                     ImageRequest.Builder(context)
                         .data(artworkUri)
-                        .size(Size(176, 176))
+                        .size(CoilSize(192, 192))
                         .memoryCacheKey(key)
                         .diskCacheKey(key)
                         .crossfade(true)
@@ -228,6 +199,7 @@ fun MiniMediaInfo(
         }
 
         Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 10.dp)
@@ -261,11 +233,109 @@ fun MiniMediaInfo(
     }
 }
 
+/**
+ * Compact playback controls for the mini player, pairing a circular-progress play/pause button
+ * with a skip-next action.
+ *
+ * @param isPlaying Whether media is currently playing.
+ * @param onTogglePlayPause Invoked when the play/pause button is tapped.
+ * @param onSkipNext Invoked when the skip-next button is tapped.
+ * @param modifier Optional modifier applied to the control row.
+ */
 @Composable
-fun MiniPlayerProgressBar(
-    accentColor: Color = MiniPlayerProgressColor,
+fun MiniPlayerControls(
+    isPlaying: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+    ) {
+        MiniPlayerPlayProgressButton(
+            isPlaying = isPlaying,
+            onClick = onTogglePlayPause
+        )
+
+        IconButton(
+            onClick = onSkipNext,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Icon(
+                imageVector = SkipNextFill,
+                contentDescription = "下一首",
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerPlayProgressButton(
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = rememberMiniPlayerProgress()
+    val contentColors = rememberPlayerContentColors(LocalArtworkColors.current)
+    val accentColor by animateColorAsState(
+        targetValue = contentColors.accent,
+        animationSpec = tween(durationMillis = 300),
+        label = "mini_player_ring_accent"
+    )
+    val trackColor = contentColors.trackInactive
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(
+                role = Role.Button,
+                onClick = onClick
+            )
+    ) {
+        Canvas(modifier = Modifier.size(38.dp)) {
+            val strokeWidthPx = 2.5.dp.toPx()
+            val ringDiameter = size.minDimension - strokeWidthPx
+            val ringRadius = ringDiameter * 0.5f
+            val topLeft = Offset(
+                x = (size.width - ringDiameter) * 0.5f,
+                y = (size.height - ringDiameter) * 0.5f
+            )
+
+            drawCircle(
+                color = trackColor,
+                radius = ringRadius,
+                style = Stroke(width = strokeWidthPx)
+            )
+
+            val sweepAngle = (360f * progress).coerceIn(0f, 360f)
+            if (sweepAngle > 0.5f) {
+                drawArc(
+                    color = accentColor,
+                    startAngle = -90f,
+                    sweepAngle = sweepAngle,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = Size(ringDiameter, ringDiameter),
+                    style = Stroke(width = strokeWidthPx, cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        Icon(
+            imageVector = if (isPlaying) PauseFill else PlayArrowFill,
+            contentDescription = stringResource(if (isPlaying) R.string.pause else R.string.play),
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun rememberMiniPlayerProgress(): Float {
     val playerState = LocalPlayerState.current
     val playbackState = playerState?.playbackState
     val isPlaying = playerState?.isPlaying == true
@@ -304,11 +374,5 @@ fun MiniPlayerProgressBar(
         animationSpec = tween(durationMillis = 150, easing = LinearEasing),
         label = "mini_player_progress"
     )
-
-    LinearProgressIndicator(
-        progress = { animatedProgress },
-        modifier = modifier,
-        color = accentColor,
-        trackColor = MaterialTheme.colorScheme.outlineVariant
-    )
+    return animatedProgress
 }

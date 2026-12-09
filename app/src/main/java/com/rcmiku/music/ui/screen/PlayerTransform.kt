@@ -34,11 +34,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,10 +48,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import com.kyant.capsule.ContinuousRoundedRectangle
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -84,7 +81,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,19 +99,13 @@ import coil3.request.crossfade
 import coil3.size.Size as CoilSize
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
-import com.rcmiku.music.R
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.ui.components.Lyric
-import com.rcmiku.music.ui.components.MiniPlayerProgressBar
+import com.rcmiku.music.ui.components.MiniPlayerControls
 import com.rcmiku.music.ui.components.Player
 import com.rcmiku.music.ui.components.PlayerQueue
 import com.rcmiku.music.ui.design.ImmersiveBackground
-import com.rcmiku.music.ui.design.LocalArtworkColors
-import com.rcmiku.music.ui.icons.Pause
-import com.rcmiku.music.ui.icons.PlayArrow
-import com.rcmiku.music.ui.icons.SkipNext
 import com.rcmiku.music.ui.theme.JetMeloShapes
-import com.rcmiku.music.ui.theme.MiniPlayerProgressColor
 import com.rcmiku.music.ui.theme.rememberDeviceCornerRadius
 import com.rcmiku.music.viewModel.LyricViewModel
 import kotlin.math.roundToInt
@@ -152,16 +142,17 @@ fun PlayerTransform(
     navController: NavHostController,
     isExpanded: Boolean = false,
     transitionProgressProvider: () -> Float = { 0f },
+    isTransitionRunningProvider: () -> Boolean = { false },
     dockedBottomPaddingProvider: () -> Dp = { 0.dp },
 ) {
-    val isCollapsed by remember(transitionProgressProvider) {
-        derivedStateOf { transitionProgressProvider().coerceIn(0f, 1f) <= ProgressEps }
+    val isCollapsed by remember(transitionProgressProvider, isTransitionRunningProvider, isExpanded) {
+        derivedStateOf { !isExpanded && !isTransitionRunningProvider() && transitionProgressProvider() <= ProgressEps }
     }
-    val isFull by remember(transitionProgressProvider) {
-        derivedStateOf { transitionProgressProvider().coerceIn(0f, 1f) >= 1f - ProgressEps }
+    val isFull by remember(transitionProgressProvider, isTransitionRunningProvider, isExpanded) {
+        derivedStateOf { isExpanded && !isTransitionRunningProvider() && transitionProgressProvider() >= 1f - ProgressEps }
     }
     val showMiniLayer by remember(transitionProgressProvider) {
-        derivedStateOf { transitionProgressProvider().coerceIn(0f, 1f) < 0.32f }
+        derivedStateOf { transitionProgressProvider() < 0.32f }
     }
 
     var currentView by rememberSaveable {
@@ -243,9 +234,9 @@ fun PlayerTransform(
         val miniHorizontalPaddingPx = with(density) { 12.dp.toPx() }
         val miniVerticalPaddingPx = with(density) { 8.dp.toPx() }
         val miniHeightPx = with(density) { MiniPlayerHeight.toPx() }
-        val miniArtworkSizePx = with(density) { 44.dp.toPx() }
+        val miniArtworkSizePx = with(density) { 48.dp.toPx() }
         val miniArtworkOffsetLeftPx = with(density) { 8.dp.toPx() }
-        val miniArtworkOffsetTopPx = with(density) { 6.dp.toPx() }
+        val miniArtworkOffsetTopPx = with(density) { 8.dp.toPx() }
 
         val miniLeftPx = miniHorizontalPaddingPx
         val miniRightPx = screenWidthPx - miniHorizontalPaddingPx
@@ -332,13 +323,13 @@ fun PlayerTransform(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            val p = transitionProgressProvider().coerceIn(0f, 1f)
+                            val p = transitionProgressProvider()
                             val borderAlpha = ((0.32f - p) / 0.32f).coerceIn(0f, 1f)
                             if (borderAlpha > 0f) {
                                 val dockedPx = dockedBottomPaddingProvider().toPx()
                                 val rect = containerRectFor(p, dockedPx)
                                 val cornerRadiusPx = androidx.compose.ui.unit.lerp(16.dp, deviceCornerRadius, p)
-                                    .coerceAtMost(36.dp)
+                                    .coerceIn(0.dp, 36.dp)
                                     .toPx()
                                 val cornerRadius = CornerRadius(cornerRadiusPx)
                                 drawRoundRect(
@@ -374,11 +365,11 @@ fun PlayerTransform(
                     layoutDirection: LayoutDirection,
                     density: Density
                 ): Outline {
-                    val p = transitionProgressProvider().coerceIn(0f, 1f)
+                    val p = transitionProgressProvider()
                     val dockedPx = with(density) { dockedBottomPaddingProvider().toPx() }
                     val rect = containerRectFor(p, dockedPx)
                     val cornerRadius = androidx.compose.ui.unit.lerp(16.dp, deviceCornerRadius, p)
-                        .coerceAtMost(36.dp)
+                        .coerceIn(0.dp, 36.dp)
                     return Outline.Rounded(
                         RoundRect(
                             rect = rect,
@@ -534,9 +525,9 @@ fun PlayerTransform(
                                         onContainerClick = { safeSwitchView(PLAY_QUEUE) },
                                         controlsAlpha = 1f,
                                         controlsOffsetYProvider = {
-                                            val p = transitionProgressProvider().coerceIn(0f, 1f)
-                                            val fullControlsAlpha = ((p - 0.28f) / 0.52f).coerceIn(0f, 1f)
-                                            with(density) { (16.dp * (1f - fullControlsAlpha)).toPx() }
+                                            val p = transitionProgressProvider()
+                                            val fullControlsProgress = ((p - 0.28f) / 0.72f).coerceAtLeast(0f)
+                                            with(density) { (18.dp * (1f - fullControlsProgress)).toPx() }
                                         },
                                         showArtwork = isFull,
                                         showBackground = false,
@@ -613,7 +604,7 @@ fun PlayerTransform(
                             height = MiniPlayerHeight
                         )
                         .graphicsLayer {
-                            val p = transitionProgressProvider().coerceIn(0f, 1f)
+                            val p = transitionProgressProvider()
                             val miniAlpha = ((0.32f - p) / 0.32f).coerceIn(0f, 1f)
                             val dockedPx = dockedBottomPaddingProvider().toPx()
                             val rect = containerRectFor(p, dockedPx)
@@ -635,9 +626,10 @@ fun PlayerTransform(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 60.dp, end = 4.dp)
+                            .padding(start = 66.dp, end = 4.dp)
                     ) {
                         Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(end = 8.dp)
@@ -665,42 +657,15 @@ fun PlayerTransform(
                             }
                         }
 
-                        IconButton(
-                            onClick = {
+                        MiniPlayerControls(
+                            isPlaying = playerState?.isPlaying == true,
+                            onTogglePlayPause = {
                                 if (playerState?.isPlaying == true) mediaController?.pause()
                                 else mediaController?.play()
                             },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (playerState?.isPlaying == true) Pause else PlayArrow,
-                                contentDescription = stringResource(if (playerState?.isPlaying == true) R.string.pause else R.string.play),
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        IconButton(
-                            onClick = { mediaController?.seekToNext() },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = SkipNext,
-                                contentDescription = "下一首",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                            onSkipNext = { mediaController?.seekToNext() }
+                        )
                     }
-
-                    MiniPlayerProgressBar(
-                        accentColor = MiniPlayerProgressColor,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 60.dp, end = 12.dp)
-                            .height(2.5.dp)
-                            .align(Alignment.BottomCenter)
-                    )
                 }
             }
         }
@@ -722,13 +687,13 @@ fun PlayerTransform(
                         layoutDirection: LayoutDirection,
                         density: Density
                     ): Outline {
-                        val p = transitionProgressProvider().coerceIn(0f, 1f)
+                        val p = transitionProgressProvider()
                         val dockedPx = with(density) { dockedBottomPaddingProvider().toPx() }
                         val miniArt = miniArtworkRectFor(dockedPx)
                         val currentArt = lerpRect(miniArt, targetArtworkRect, p)
                         val scale = (currentArt.width / size.width.coerceAtLeast(1f)).coerceAtLeast(0.01f)
                         val targetCornerPx = with(density) {
-                            androidx.compose.ui.unit.lerp(8.dp, 24.dp, p).toPx()
+                            androidx.compose.ui.unit.lerp(8.dp, 24.dp, p).coerceAtLeast(0.dp).toPx()
                         }
                         val compensatedCornerPx = (targetCornerPx / scale)
                             .coerceAtMost(size.minDimension * 0.5f)
@@ -752,7 +717,7 @@ fun PlayerTransform(
                         height = with(density) { targetArtHeightPx.toDp() }
                     )
                     .graphicsLayer {
-                        val p = transitionProgressProvider().coerceIn(0f, 1f)
+                        val p = transitionProgressProvider()
                         val dockedPx = dockedBottomPaddingProvider().toPx()
                         val miniArt = miniArtworkRectFor(dockedPx)
                         val currentArt = lerpRect(miniArt, targetArtworkRect, p)
@@ -763,7 +728,7 @@ fun PlayerTransform(
                         translationY = currentArt.top
                         scaleX = sx
                         scaleY = sy
-                        shadowElevation = androidx.compose.ui.unit.lerp(0.dp, 16.dp, p).toPx()
+                        shadowElevation = androidx.compose.ui.unit.lerp(0.dp, 16.dp, p).coerceAtLeast(0.dp).toPx()
                         shape = artworkClipShape
                         clip = true
                     }

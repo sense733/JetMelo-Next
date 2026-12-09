@@ -2,9 +2,10 @@ package com.rcmiku.music.ui.screen
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,12 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +44,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
@@ -64,6 +60,7 @@ import com.rcmiku.music.constants.accountVipTierKey
 import com.rcmiku.music.constants.currentPlayMediaIdKey
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.userIdKey
+import com.rcmiku.music.ui.components.ElasticNavigationBar
 import com.rcmiku.music.ui.components.tabs
 import com.rcmiku.music.ui.design.BottomFogOverlay
 import com.rcmiku.music.ui.design.LocalArtworkColors
@@ -82,10 +79,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private const val BASE_ENTER_DURATION = 520
-private const val BASE_EXIT_DURATION = 420
 private const val DOCKED_PADDING_ANIM_DURATION = 280
 private val StandardDecelerateEasing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+private val PlayerExpandSpring = spring<Float>(
+    dampingRatio = 0.72f,
+    stiffness = 340f,
+    visibilityThreshold = 0.001f
+)
+private val PlayerCollapseSpring = spring<Float>(
+    dampingRatio = 0.78f,
+    stiffness = 420f,
+    visibilityThreshold = 0.001f
+)
 internal const val QUANTIZED_BLUR_LEVELS = 8
 
 internal fun quantizedBlurLevelIndex(progress: Float): Int {
@@ -170,14 +175,14 @@ fun MainScreen() {
 
     var showPlayer by rememberSaveable { mutableStateOf(false) }
 
-    val transitionProgressState = animateFloatAsState(
-        targetValue = if (showPlayer) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (showPlayer) BASE_ENTER_DURATION else BASE_EXIT_DURATION,
-            easing = StandardDecelerateEasing
-        ),
-        label = "player_transition_progress"
-    )
+    val transitionAnimatable = remember { Animatable(if (showPlayer) 1f else 0f) }
+
+    LaunchedEffect(showPlayer) {
+        transitionAnimatable.animateTo(
+            targetValue = if (showPlayer) 1f else 0f,
+            animationSpec = if (showPlayer) PlayerExpandSpring else PlayerCollapseSpring
+        )
+    }
 
     LaunchedEffect(ncmCookie) {
         withContext(Dispatchers.IO) {
@@ -229,11 +234,11 @@ fun MainScreen() {
     )
 
     val isScrimVisible by remember {
-        derivedStateOf { transitionProgressState.value > 0f }
+        derivedStateOf { transitionAnimatable.value > 0f }
     }
 
     val showPlayerOverlay by remember(showMiniPlayer) {
-        derivedStateOf { showMiniPlayer || transitionProgressState.value > 0f }
+        derivedStateOf { showMiniPlayer || transitionAnimatable.value > 0f || transitionAnimatable.isRunning }
     }
 
     val tabBottomContentPadding = remember(navBarInset, showMiniPlayer) {
@@ -260,7 +265,8 @@ fun MainScreen() {
         }
     }
 
-    val transitionProgressProvider = remember { { transitionProgressState.value } }
+    val transitionProgressProvider = remember { { transitionAnimatable.value } }
+    val isTransitionRunningProvider = remember { { transitionAnimatable.isRunning } }
     val dockedBottomPaddingProvider = remember { { dockedBottomPaddingState.value } }
     val fogBottomPaddingProvider = remember(showNavigationBar, showMiniPlayer) {
         {
@@ -287,13 +293,13 @@ fun MainScreen() {
                             .fillMaxSize()
                             .consumeWindowInsets(padding)
                             .graphicsLayer {
-                                val p = transitionProgressState.value
+                                val p = transitionAnimatable.value
                                 val scale = 1f - 0.05f * p
                                 scaleX = scale
                                 scaleY = scale
                                 transformOrigin = TransformOrigin(0.5f, 0.5f)
                                 if (quantizedBlurEffects != null) {
-                                    val blurIndex = quantizedBlurLevelIndex(p)
+                                    val blurIndex = quantizedBlurLevelIndex(p.coerceIn(0f, 1f))
                                     renderEffect = if (blurIndex >= 0) quantizedBlurEffects[blurIndex] else null
                                 }
                             }
@@ -317,7 +323,7 @@ fun MainScreen() {
                             BottomFogOverlay(
                                 bottomPaddingProvider = fogBottomPaddingProvider,
                                 modifier = Modifier.graphicsLayer {
-                                    alpha = (1f - transitionProgressState.value).coerceIn(0f, 1f)
+                                    alpha = (1f - transitionAnimatable.value).coerceIn(0f, 1f)
                                 }
                             )
                         }
@@ -346,32 +352,27 @@ fun MainScreen() {
                                 if (showMiniPlayer) {
                                     Spacer(modifier = Modifier.height(MiniPlayerHeight / 2))
                                 }
-                                NavigationBar(
-                                    modifier = Modifier.height(navBarBaseHeight + navBarInset),
-                                    containerColor = MaterialTheme.colorScheme.background
-                                ) {
-                                    tabs.forEach { item ->
-                                        NavigationBarItem(
-                                            icon = {
-                                                Icon(
-                                                    imageVector = item.icon,
-                                                    contentDescription = stringResource(id = item.titleRes)
-                                                )
-                                            },
-                                            label = { Text(stringResource(id = item.titleRes)) },
-                                            selected = currentDestination?.hierarchy?.any { it.route == item.route } == true,
-                                            onClick = {
-                                                navController.navigate(item.route) {
-                                                    popUpTo(navController.graph.findStartDestination().id) {
-                                                        saveState = true
-                                                    }
-                                                    launchSingleTop = true
-                                                    restoreState = true
-                                                }
-                                            }
-                                        )
-                                    }
+                                val selectedTabIndex = remember(currentDestination) {
+                                    tabs.indexOfFirst { tab ->
+                                        currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                                    }.coerceAtLeast(0)
                                 }
+                                ElasticNavigationBar(
+                                    tabs = tabs,
+                                    selectedIndex = selectedTabIndex,
+                                    onTabSelected = { item ->
+                                        navController.navigate(item.route) {
+                                            popUpTo(navController.graph.findStartDestination().id) {
+                                                saveState = true
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    },
+                                    modifier = Modifier.height(navBarBaseHeight + navBarInset),
+                                    bottomInset = navBarInset,
+                                    containerColor = MaterialTheme.colorScheme.background
+                                )
                             }
                         }
                     }
@@ -387,7 +388,7 @@ fun MainScreen() {
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            val alpha = (transitionProgressState.value * maxScrimAlpha).coerceIn(0f, 1f)
+                            val alpha = (transitionAnimatable.value * maxScrimAlpha).coerceIn(0f, 1f)
                             if (alpha > 0f) {
                                 drawRect(color = scrimColor.copy(alpha = alpha))
                             }
@@ -436,6 +437,7 @@ fun MainScreen() {
                             navController = navController,
                             isExpanded = showPlayer,
                             transitionProgressProvider = transitionProgressProvider,
+                            isTransitionRunningProvider = isTransitionRunningProvider,
                             dockedBottomPaddingProvider = dockedBottomPaddingProvider
                         )
                     }
