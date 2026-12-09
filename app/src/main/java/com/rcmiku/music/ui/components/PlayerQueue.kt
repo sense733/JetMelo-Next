@@ -1,9 +1,16 @@
 package com.rcmiku.music.ui.components
 
 import android.os.Bundle
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,13 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,21 +46,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntOffset
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,7 +86,6 @@ import com.rcmiku.music.R
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtMediaId
 import com.rcmiku.music.extensions.removeSong
-import com.rcmiku.music.utils.ImagePreloadUtil
 import com.rcmiku.music.ui.design.ImmersiveBackground
 import com.rcmiku.music.ui.design.LocalArtworkColors
 import com.rcmiku.music.ui.design.rememberPlayerContentColors
@@ -89,12 +94,73 @@ import com.rcmiku.music.ui.icons.DragHandle
 import com.rcmiku.music.ui.icons.Remove
 import com.rcmiku.music.ui.theme.AdaptiveArtworkShape
 import com.rcmiku.music.ui.theme.JetMeloShapes
+import com.rcmiku.music.utils.ImagePreloadUtil
 import com.rcmiku.music.utils.SongListUtil
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import kotlin.math.roundToInt
+
+internal const val QUEUE_SWIPE_DISMISS_THRESHOLD_FRACTION = 0.40f
+internal const val QUEUE_SWIPE_MIN_FLING_DISTANCE_FRACTION = 0.15f
+internal const val QUEUE_SWIPE_MAX_ALPHA_REDUCTION = 0.60f
+internal const val QUEUE_SWIPE_ANIMATION_DURATION_MS = 260
+internal const val QUEUE_SWIPE_FLYOUT_EXTRA_DP = 40f
+internal const val QUEUE_SWIPE_FLING_VELOCITY_DP_PER_SEC = 600f
+internal val QueueSwipeDismissEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+internal fun calculateQueueSwipeDragFraction(
+    offsetX: Float,
+    itemWidthPx: Float
+): Float {
+    if (itemWidthPx <= 0f) return 0f
+    return (-offsetX / itemWidthPx).coerceIn(0f, 1f)
+}
+
+internal fun calculateQueueSwipeAlpha(dragFraction: Float): Float {
+    val clamped = dragFraction.coerceIn(0f, 1f)
+    return (1f - QUEUE_SWIPE_MAX_ALPHA_REDUCTION * clamped).coerceIn(
+        1f - QUEUE_SWIPE_MAX_ALPHA_REDUCTION,
+        1f
+    )
+}
+
+internal fun shouldDismissQueueItemOnRelease(
+    offsetX: Float,
+    velocityXPxPerSec: Float,
+    itemWidthPx: Float,
+    flingVelocityThresholdPxPerSec: Float,
+    fallbackDistancePx: Float
+): Boolean {
+    val dragDistancePx = (-offsetX).coerceAtLeast(0f)
+    if (itemWidthPx <= 0f) {
+        return dragDistancePx >= fallbackDistancePx
+    }
+    val dragFraction = calculateQueueSwipeDragFraction(offsetX, itemWidthPx)
+    if (dragFraction >= QUEUE_SWIPE_DISMISS_THRESHOLD_FRACTION) {
+        return true
+    }
+    // Require minimal horizontal displacement so diagonal scroll flicks cannot trigger accidental removal.
+    return velocityXPxPerSec <= -flingVelocityThresholdPxPerSec &&
+        dragFraction >= QUEUE_SWIPE_MIN_FLING_DISTANCE_FRACTION
+}
+
+internal fun calculateQueueSwipeFlyoutOffsetPx(
+    itemWidthPx: Float,
+    extraPx: Float,
+    fallbackOffsetPx: Float = -1500f
+): Float {
+    return if (itemWidthPx > 0f) {
+        -(itemWidthPx + extraPx.coerceAtLeast(0f))
+    } else {
+        fallbackOffsetPx
+    }
+}
 
 @Composable
 fun PlayerQueue(
@@ -314,14 +380,22 @@ fun PlayerQueue(
                         val itemKey = queueKeys[index]
                         val isCurrent = currentMediaId == mediaItem.mediaId
                         val density = LocalDensity.current
-                        val minDeleteDistanceDp = 140.dp
-                        val minDeleteDistancePx = with(density) { minDeleteDistanceDp.toPx() }
+                        val fallbackDeleteDistancePx = with(density) { 140.dp.toPx() }
+                        val flyoutExtraPx = with(density) { QUEUE_SWIPE_FLYOUT_EXTRA_DP.dp.toPx() }
+                        val flingVelocityThresholdPx = with(density) { QUEUE_SWIPE_FLING_VELOCITY_DP_PER_SEC.dp.toPx() }
 
                         val coroutineScope = rememberCoroutineScope()
                         val offsetX = remember(itemKey) { Animatable(0f) }
+                        val itemAlpha = remember(itemKey) { Animatable(1f) }
+                        val heightFraction = remember(itemKey) { Animatable(1f) }
                         var isDeleting by remember(itemKey) { mutableStateOf(false) }
                         var itemWidthPx by remember(itemKey) { mutableFloatStateOf(0f) }
                         var isThresholdReached by remember(itemKey) { mutableStateOf(false) }
+
+                        val songTitle = mediaItem.mediaMetadata.title?.toString().orEmpty()
+                        val removeActionLabel = stringResource(R.string.remove_from_playing_list)
+                        val removedAnnouncement = stringResource(R.string.removed_from_playing_list_announcement, songTitle)
+                        val nowPlayingState = stringResource(R.string.now_playing)
 
                         val deleteIconScale by animateFloatAsState(
                             targetValue = if (isThresholdReached) 1.08f else 1f,
@@ -332,19 +406,75 @@ fun PlayerQueue(
                         val performDelete: () -> Unit = {
                             val controller = mediaController
                             if (controller != null) {
-                                cacheMediaItems = cacheMediaItems.toMutableList().apply {
-                                    if (index in indices && get(index).mediaId == mediaItem.mediaId) {
-                                        removeAt(index)
+                                val resolvedIndex = cacheMediaItems.indexOfFirst { it === mediaItem }
+                                    .takeIf { it >= 0 }
+                                    ?: if (index in cacheMediaItems.indices && cacheMediaItems[index].mediaId == mediaItem.mediaId) {
+                                        index
                                     } else {
-                                        val removeIdx = indexOfFirst { it.mediaId == mediaItem.mediaId }
-                                        if (removeIdx >= 0) removeAt(removeIdx)
+                                        cacheMediaItems.indexOfFirst { it.mediaId == mediaItem.mediaId }
+                                    }
+                                if (resolvedIndex >= 0) {
+                                    cacheMediaItems = cacheMediaItems.toMutableList().apply {
+                                        removeAt(resolvedIndex)
                                     }
                                 }
-                                if (index < controller.mediaItemCount && controller.getMediaItemAt(index).mediaId == mediaItem.mediaId) {
-                                    controller.removeMediaItem(index)
-                                    SongListUtil.removePlaylistItemAt(index, mediaItem.mediaId)
+                                if (resolvedIndex >= 0 &&
+                                    resolvedIndex < controller.mediaItemCount &&
+                                    controller.getMediaItemAt(resolvedIndex).mediaId == mediaItem.mediaId
+                                ) {
+                                    controller.removeMediaItem(resolvedIndex)
+                                    SongListUtil.removePlaylistItemAt(resolvedIndex, mediaItem.mediaId)
                                 } else {
                                     controller.removeSong(mediaItem.mediaId)
+                                }
+                            }
+                        }
+
+                        val triggerDismiss: () -> Unit = {
+                            if (!isDeleting) {
+                                isDeleting = true
+                                isThresholdReached = true
+                                ViewCompat.performHapticFeedback(
+                                    view,
+                                    HapticFeedbackConstantsCompat.GESTURE_END
+                                )
+                                @Suppress("DEPRECATION")
+                                view.announceForAccessibility(removedAnnouncement)
+                                coroutineScope.launch {
+                                    val targetOffset = calculateQueueSwipeFlyoutOffsetPx(
+                                        itemWidthPx = itemWidthPx,
+                                        extraPx = flyoutExtraPx
+                                    )
+                                    val flyoutSpec = tween<Float>(
+                                        durationMillis = QUEUE_SWIPE_ANIMATION_DURATION_MS,
+                                        easing = QueueSwipeDismissEasing
+                                    )
+                                    coroutineScope {
+                                        launch { offsetX.animateTo(targetOffset, flyoutSpec) }
+                                        launch { itemAlpha.animateTo(0f, flyoutSpec) }
+                                    }
+                                    heightFraction.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = tween(
+                                            durationMillis = QUEUE_SWIPE_ANIMATION_DURATION_MS,
+                                            easing = QueueSwipeDismissEasing
+                                        )
+                                    )
+                                    performDelete()
+                                }
+                            }
+                        }
+
+                        val triggerSnapBack: () -> Unit = {
+                            isThresholdReached = false
+                            coroutineScope.launch {
+                                val resetSpec = tween<Float>(
+                                    durationMillis = QUEUE_SWIPE_ANIMATION_DURATION_MS,
+                                    easing = QueueSwipeDismissEasing
+                                )
+                                coroutineScope {
+                                    launch { offsetX.animateTo(0f, resetSpec) }
+                                    launch { itemAlpha.animateTo(1f, resetSpec) }
                                 }
                             }
                         }
@@ -362,74 +492,79 @@ fun PlayerQueue(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clipToBounds()
+                                    .layout { measurable, constraints ->
+                                        val placeable = measurable.measure(constraints)
+                                        val fraction = heightFraction.value.coerceIn(0f, 1f)
+                                        val collapsedHeight = (placeable.height * fraction).roundToInt()
+                                        layout(placeable.width, collapsedHeight) {
+                                            if (collapsedHeight > 0) {
+                                                placeable.placeRelative(0, 0)
+                                            }
+                                        }
+                                    }
                                     .onSizeChanged { size ->
                                         itemWidthPx = size.width.toFloat()
                                     }
                                     .pointerInput(itemKey) {
+                                        val velocityTracker = VelocityTracker()
                                         detectHorizontalDragGestures(
+                                            onDragStart = {
+                                                velocityTracker.resetTracking()
+                                            },
                                             onDragEnd = {
-                                                if (isDeleting) return@detectHorizontalDragGestures
-                                                coroutineScope.launch {
-                                                    if (-offsetX.value >= minDeleteDistancePx) {
-                                                        isDeleting = true
-                                                        ViewCompat.performHapticFeedback(
-                                                            view,
-                                                            HapticFeedbackConstantsCompat.GESTURE_END
-                                                        )
-                                                        val targetOffset = if (itemWidthPx > 0f) -itemWidthPx - 100f else -1500f
-                                                        offsetX.animateTo(
-                                                            targetValue = targetOffset,
-                                                            animationSpec = tween(durationMillis = 180, easing = FastOutLinearInEasing)
-                                                        )
-                                                        performDelete()
-                                                    } else {
-                                                        isThresholdReached = false
-                                                        offsetX.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = spring(
-                                                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                                stiffness = Spring.StiffnessMediumLow
-                                                            )
-                                                        )
-                                                    }
+                                                if (isDeleting || reorderableLazyListState.isAnyItemDragging) {
+                                                    return@detectHorizontalDragGestures
+                                                }
+                                                val velocityX = velocityTracker.calculateVelocity().x
+                                                val shouldDismiss = shouldDismissQueueItemOnRelease(
+                                                    offsetX = offsetX.value,
+                                                    velocityXPxPerSec = velocityX,
+                                                    itemWidthPx = itemWidthPx,
+                                                    flingVelocityThresholdPxPerSec = flingVelocityThresholdPx,
+                                                    fallbackDistancePx = fallbackDeleteDistancePx
+                                                )
+                                                if (shouldDismiss) {
+                                                    triggerDismiss()
+                                                } else {
+                                                    triggerSnapBack()
                                                 }
                                             },
                                             onDragCancel = {
                                                 if (!isDeleting) {
-                                                    isThresholdReached = false
-                                                    coroutineScope.launch {
-                                                        offsetX.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = spring(
-                                                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                                stiffness = Spring.StiffnessMediumLow
-                                                            )
-                                                        )
-                                                    }
+                                                    triggerSnapBack()
                                                 }
                                             },
                                             onHorizontalDrag = { change, dragAmount ->
-                                                if (!isDeleting) {
-                                                    if (offsetX.value == 0f && dragAmount > 0f) {
-                                                        return@detectHorizontalDragGestures
-                                                    }
-                                                    change.consume()
-                                                    val previousOffset = offsetX.value
-                                                    val newOffset = (previousOffset + dragAmount).coerceIn(
-                                                        minimumValue = if (itemWidthPx > 0f) -itemWidthPx else -2000f,
-                                                        maximumValue = 0f
+                                                if (isDeleting || reorderableLazyListState.isAnyItemDragging) {
+                                                    return@detectHorizontalDragGestures
+                                                }
+                                                if (offsetX.value == 0f && dragAmount > 0f) {
+                                                    return@detectHorizontalDragGestures
+                                                }
+                                                change.consume()
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                val newOffset = (offsetX.value + dragAmount).coerceIn(
+                                                    minimumValue = if (itemWidthPx > 0f) -itemWidthPx else -2000f,
+                                                    maximumValue = 0f
+                                                )
+                                                val dragFraction = calculateQueueSwipeDragFraction(newOffset, itemWidthPx)
+                                                val nowOver = if (itemWidthPx > 0f) {
+                                                    dragFraction >= QUEUE_SWIPE_DISMISS_THRESHOLD_FRACTION
+                                                } else {
+                                                    -newOffset >= fallbackDeleteDistancePx
+                                                }
+                                                if (nowOver != isThresholdReached) {
+                                                    isThresholdReached = nowOver
+                                                    ViewCompat.performHapticFeedback(
+                                                        view,
+                                                        HapticFeedbackConstantsCompat.CLOCK_TICK
                                                     )
-                                                    val nowOver = -newOffset >= minDeleteDistancePx
-                                                    if (nowOver != isThresholdReached) {
-                                                        isThresholdReached = nowOver
-                                                        ViewCompat.performHapticFeedback(
-                                                            view,
-                                                            HapticFeedbackConstantsCompat.CLOCK_TICK
-                                                        )
-                                                    }
-                                                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                        offsetX.snapTo(newOffset)
-                                                    }
+                                                }
+                                                val targetAlpha = calculateQueueSwipeAlpha(dragFraction)
+                                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                    offsetX.snapTo(newOffset)
+                                                    itemAlpha.snapTo(targetAlpha)
                                                 }
                                             }
                                         )
@@ -439,7 +574,10 @@ fun PlayerQueue(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .matchParentSize(),
+                                            .matchParentSize()
+                                            .graphicsLayer {
+                                                alpha = if (isDeleting) heightFraction.value else 1f
+                                            },
                                         contentAlignment = Alignment.CenterEnd
                                     ) {
                                         Box(
@@ -489,7 +627,10 @@ fun PlayerQueue(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                                        .graphicsLayer {
+                                            translationX = offsetX.value
+                                            alpha = itemAlpha.value
+                                        }
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                         .clip(JetMeloShapes.medium)
                                         .background(
@@ -498,6 +639,33 @@ fun PlayerQueue(
                                             else
                                                 Color.Transparent
                                         )
+                                        .semantics {
+                                            if (isCurrent) {
+                                                stateDescription = nowPlayingState
+                                            }
+                                            customActions = listOf(
+                                                CustomAccessibilityAction(label = removeActionLabel) {
+                                                    if (!isDeleting) {
+                                                        triggerDismiss()
+                                                        true
+                                                    } else {
+                                                        false
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        .onPreviewKeyEvent { keyEvent ->
+                                            if (keyEvent.type == KeyEventType.KeyDown &&
+                                                keyEvent.key == Key.Delete &&
+                                                keyEvent.nativeKeyEvent.repeatCount == 0 &&
+                                                !isDeleting
+                                            ) {
+                                                triggerDismiss()
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        }
                                         .clickable(enabled = !isDeleting && offsetX.value == 0f) {
                                             mediaController?.playMediaAt(index)
                                         }

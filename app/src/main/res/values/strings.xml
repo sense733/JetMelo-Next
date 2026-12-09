@@ -113,6 +113,8 @@
     <string name="dynamic_color_subtitle">基于系统壁纸生成动态主题色 (Android 12+)</string>
     <string name="delete_track_failed">移除歌曲失败，已恢复</string>
     <string name="delete">删除</string>
+    <string name="remove_from_playing_list">从播放列表移除</string>
+    <string name="removed_from_playing_list_announcement">已从播放列表移除 %s</string>
     <string name="recent_searches">最近搜索</string>
     <string name="clear_all">清除全部</string>
     <string name="hot_searches">热门搜索</string>
@@ -135,11 +137,20 @@
     <string name="retry">重试</string>
     <string name="no_lyrics">暂无歌词</string>
     <string name="lyrics_load_failed">歌词加载失败</string>
+    <string name="loading">正在加载</string>
     <string name="song_cache_limit">歌曲缓存上限</string>
     <string name="song_cache_limit_subtitle">上限 %1$s · 已用 %2$s</string>
     <string name="clear_song_cache">清除歌曲缓存</string>
     <string name="clear_song_cache_subtitle">已占用 %s</string>
     <string name="clear_song_cache_confirm">确定清除所有已缓存的歌曲音频与歌词吗？</string>
+    <string name="search_short_placeholder">搜索…</string>
+    <string name="open_full_search">进入搜索页</string>
+    <string name="search_empty_title">暂无搜索结果</string>
+    <string name="search_empty_subtitle">换个关键词试试看</string>
+    <string name="search_collapsed">搜索栏已收起</string>
+    <string name="search_expanded">搜索栏已展开</string>
+    <string name="back">返回</string>
+    <string name="insert_query">填入搜索框</string>
 
     <plurals name="songs_count">
         <item quantity="one">%d 首歌曲</item>
