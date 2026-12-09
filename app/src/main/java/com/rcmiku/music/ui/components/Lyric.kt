@@ -13,6 +13,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -57,7 +58,6 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -65,11 +65,15 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextLayoutResult
@@ -94,7 +98,14 @@ import com.rcmiku.music.R
 import com.rcmiku.music.ui.design.ImmersiveBackground
 import com.rcmiku.music.ui.design.LocalArtworkColors
 import com.rcmiku.music.ui.design.PlayerContentColors
+import com.rcmiku.music.ui.design.SKELETON_BLUR_IN_DURATION_MS
+import com.rcmiku.music.ui.design.SkeletonBlurInEasing
+import com.rcmiku.music.ui.design.SkeletonShimmerContainer
+import com.rcmiku.music.ui.design.blurInReveal
+import com.rcmiku.music.ui.design.quantizedBlurInLevelIndex
+import com.rcmiku.music.ui.design.rememberBlurInEffects
 import com.rcmiku.music.ui.design.rememberPlayerContentColors
+import com.rcmiku.music.ui.design.rememberSkeletonBlurInProgress
 import com.rcmiku.music.ui.icons.ChevronDown
 import com.rcmiku.music.ui.theme.AdaptiveArtworkShape
 import com.rcmiku.music.ui.theme.JetMeloShapes
@@ -103,6 +114,7 @@ import com.rcmiku.music.utils.LrcLine
 import com.rcmiku.music.utils.YrcWord
 import com.rcmiku.music.viewModel.LyricViewModel
 import com.rcmiku.music.viewModel.ParsedLyric
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -160,8 +172,7 @@ internal fun computeLyricLineRevealTransform(
     val start = 0.08f + distance * 0.055f
     val span = 0.50f
     val rawT = ((p - start) / span).coerceIn(0f, 1f)
-    val inv = 1f - rawT
-    val eased = 1f - inv * inv * inv
+    val eased = SkeletonBlurInEasing.transform(rawT)
     return LyricRevealTransform(
         alpha = eased,
         translationYMultiplier = 1f - eased,
@@ -288,9 +299,14 @@ fun Lyric(
     var autoScrollEnabled by remember { mutableStateOf(true) }
     var hasSnappedInitial by remember(activeMusicId, lrcLines) { mutableStateOf(false) }
     val hadInitialLyrics = remember(activeMusicId) { displayState == LyricDisplayState.CONTENT }
-    val revealAnimatable = remember(activeMusicId) {
-        Animatable(if (hadInitialLyrics) 1f else 0f)
-    }
+    val isInspectionMode = LocalInspectionMode.current
+    val lyricBlurEffects = rememberBlurInEffects(edgeTreatment = TileMode.Decal)
+    val stateBlurInProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = displayState == LyricDisplayState.LOADING,
+        key = activeMusicId
+    )
+    val revealAnimatable = remember(activeMusicId) { Animatable(1f) }
+    var armedLyricReveal by remember(activeMusicId) { mutableStateOf(false) }
     val isSkeletonRevealFinished by remember(activeMusicId) {
         derivedStateOf { revealAnimatable.value >= SKELETON_DISSOLVE_CUTOFF }
     }
@@ -315,12 +331,27 @@ fun Lyric(
     val artworkColors = LocalArtworkColors.current
     val contentColors = rememberPlayerContentColors(artworkColors)
 
-    LaunchedEffect(activeMusicId, displayState, hasSnappedInitial) {
-        if (!hadInitialLyrics && displayState == LyricDisplayState.CONTENT && hasSnappedInitial && revealAnimatable.value < 1f) {
-            revealAnimatable.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 540, easing = LinearEasing)
-            )
+    LaunchedEffect(activeMusicId, displayState, hasSnappedInitial, isInspectionMode) {
+        if (isInspectionMode) {
+            armedLyricReveal = false
+            revealAnimatable.snapTo(1f)
+        } else if (displayState == LyricDisplayState.LOADING) {
+            armedLyricReveal = true
+            revealAnimatable.snapTo(0f)
+        } else if (displayState == LyricDisplayState.CONTENT && hasSnappedInitial && armedLyricReveal) {
+            armedLyricReveal = false
+            try {
+                revealAnimatable.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = SKELETON_BLUR_IN_DURATION_MS, easing = LinearEasing)
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                revealAnimatable.snapTo(1f)
+            }
+        } else if (displayState != LyricDisplayState.LOADING && !armedLyricReveal && revealAnimatable.value < 1f) {
+            revealAnimatable.snapTo(1f)
         }
     }
 
@@ -376,8 +407,6 @@ fun Lyric(
                 .coerceAtLeast(1)
             val currentSettledViewportHeightPx by rememberUpdatedState(settledViewportHeightPx)
             val settledViewportHeightDp = with(density) { settledViewportHeightPx.toDp() }
-            val skeletonSweepWidthPx = (constraints.maxWidth.toFloat() - with(density) { 56.dp.toPx() })
-                .coerceAtLeast(1f)
 
             Column(
                 modifier = Modifier.fillMaxSize()
@@ -626,6 +655,12 @@ fun Lyric(
                                                 transformOrigin = TransformOrigin(0f, 0.5f)
                                                 translationY = 14.dp.toPx() * reveal.translationYMultiplier
                                                 alpha = animatedAlphaState.value * reveal.alpha
+                                                val blurIndex = quantizedBlurInLevelIndex(reveal.alpha)
+                                                renderEffect = if (lyricBlurEffects != null && blurIndex >= 0) {
+                                                    lyricBlurEffects[blurIndex]
+                                                } else {
+                                                    null
+                                                }
                                             }
                                     ) {
                                         ProgressiveLyricText(
@@ -669,6 +704,12 @@ fun Lyric(
                                                 transformOrigin = TransformOrigin(0f, 0.5f)
                                                 translationY = 14.dp.toPx() * reveal.translationYMultiplier
                                                 alpha = reveal.alpha
+                                                val blurIndex = quantizedBlurInLevelIndex(reveal.alpha)
+                                                renderEffect = if (lyricBlurEffects != null && blurIndex >= 0) {
+                                                    lyricBlurEffects[blurIndex]
+                                                } else {
+                                                    null
+                                                }
                                             }
                                     ) {
                                         if (isCurrent) {
@@ -697,16 +738,15 @@ fun Lyric(
                     }
 
                     LyricDisplayState.EMPTY -> {
-                        val emptyAlpha = remember(activeMusicId) { Animatable(0f) }
-                        LaunchedEffect(activeMusicId) {
-                            emptyAlpha.animateTo(1f, animationSpec = tween(durationMillis = 220))
-                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 32.dp)
-                                .graphicsLayer { alpha = emptyAlpha.value }
+                                .blurInReveal(
+                                    progressProvider = { stateBlurInProgress.value },
+                                    blurEffects = lyricBlurEffects
+                                )
                         ) {
                             Text(
                                 text = stringResource(R.string.no_lyrics),
@@ -717,17 +757,16 @@ fun Lyric(
                     }
 
                     LyricDisplayState.ERROR -> {
-                        val errorAlpha = remember(activeMusicId) { Animatable(0f) }
-                        LaunchedEffect(activeMusicId) {
-                            errorAlpha.animateTo(1f, animationSpec = tween(durationMillis = 220))
-                        }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 32.dp)
-                                .graphicsLayer { alpha = errorAlpha.value }
+                                .blurInReveal(
+                                    progressProvider = { stateBlurInProgress.value },
+                                    blurEffects = lyricBlurEffects
+                                )
                         ) {
                             Text(
                                 text = stringResource(R.string.lyrics_load_failed),
@@ -754,7 +793,7 @@ fun Lyric(
                 }
 
                 val showSkeletonOverlay = displayState == LyricDisplayState.LOADING ||
-                    (displayState == LyricDisplayState.CONTENT && !hadInitialLyrics && (!hasSnappedInitial || !isSkeletonRevealFinished))
+                    (displayState == LyricDisplayState.CONTENT && !hadInitialLyrics && !isInspectionMode && (!hasSnappedInitial || !isSkeletonRevealFinished))
 
                 if (showSkeletonOverlay) {
                     val shimmerEnabled = shouldPlayLyricSkeletonAnimation(
@@ -764,7 +803,6 @@ fun Lyric(
                     )
                     LyricSkeleton(
                         settledViewportHeightDp = settledViewportHeightDp,
-                        sweepWidthPx = skeletonSweepWidthPx,
                         contentColors = contentColors,
                         shimmerEnabled = shimmerEnabled,
                         dissolveProgressProvider = {
@@ -1172,121 +1210,90 @@ private val LyricSkeletonLines = listOf(
     LyricSkeletonLineSpec(widthFraction = 0.42f)
 )
 
-private fun Modifier.skeletonShimmerFill(
-    baseColor: Color,
-    highlightColor: Color,
-    sweepWidthPx: Float,
-    shimmerProgressProvider: () -> Float?
-): Modifier = drawBehind {
-    val progress = shimmerProgressProvider()
-    if (progress == null) {
-        drawRect(color = baseColor)
-    } else {
-        val bandWidth = (sweepWidthPx * 0.48f).coerceAtLeast(220f)
-        val startX = -bandWidth + (sweepWidthPx + bandWidth * 2f) * progress
-        val start = Offset(x = startX, y = startX * 0.25f)
-        val end = Offset(x = startX + bandWidth, y = (startX + bandWidth) * 0.25f)
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(baseColor, highlightColor, baseColor),
-                start = start,
-                end = end
-            )
-        )
-    }
-}
-
 @Composable
 private fun LyricSkeleton(
     settledViewportHeightDp: Dp,
-    sweepWidthPx: Float,
     contentColors: PlayerContentColors,
     shimmerEnabled: Boolean,
     dissolveProgressProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
-    val normalBase = contentColors.primaryContent.copy(alpha = 0.09f)
-    val normalHighlight = contentColors.primaryContent.copy(alpha = 0.22f)
-    val focalBase = contentColors.primaryContent.copy(alpha = 0.16f)
-    val focalHighlight = contentColors.primaryContent.copy(alpha = 0.34f)
-
-    val shimmerProgressState = if (shimmerEnabled) {
-        val transition = rememberInfiniteTransition(label = "lyric_skeleton_shimmer")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1350, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "lyric_skeleton_shimmer_progress"
-        )
+    val isLightContent = contentColors.primaryContent.luminance() > 0.5f
+    val normalBase = if (isLightContent) {
+        lerp(Color.Black, contentColors.primaryContent, 0.52f)
     } else {
-        null
+        contentColors.primaryContent
     }
-    val shimmerProgressProvider: () -> Float? = { shimmerProgressState?.value }
+    val focalBase = if (isLightContent) {
+        lerp(Color.Black, contentColors.primaryContent, 0.72f)
+    } else {
+        contentColors.primaryContent
+    }
+    val shineColor = Color.White.copy(alpha = if (isLightContent) 0.70f else 0.75f)
+    val layerAlpha = if (isLightContent) 0.24f else 0.14f
 
     val topOffset = ((settledViewportHeightDp * LYRIC_FOCAL_ANCHOR_RATIO) - 152.dp).coerceAtLeast(24.dp)
 
-    Column(
+    Box(
         modifier = modifier
-            .padding(horizontal = 24.dp)
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .lyricVerticalEdgeFade(),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .lyricVerticalEdgeFade()
     ) {
-        Spacer(modifier = Modifier.height(topOffset))
-
-        LyricSkeletonLines.forEachIndexed { index, spec ->
-            val baseColor = if (spec.isFocal) focalBase else normalBase
-            val highlightColor = if (spec.isFocal) focalHighlight else normalHighlight
-            val baseScale = if (spec.isFocal) 1f else 0.86f
-            val baseAlpha = when {
-                spec.isFocal -> 1f
-                abs(index - 2) == 1 -> 0.72f
-                else -> 0.52f
-            }
-
+        SkeletonShimmerContainer(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp)
+                .graphicsLayer { alpha = layerAlpha },
+            enabled = shimmerEnabled,
+            shineColor = shineColor
+        ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp, horizontal = 4.dp)
-                    .graphicsLayer {
-                        val rowAlpha = computeSkeletonDissolveAlpha(dissolveProgressProvider(), index)
-                        val scale = baseScale * (0.94f + 0.06f * rowAlpha)
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                        translationY = -10.dp.toPx() * (1f - rowAlpha)
-                        alpha = baseAlpha * rowAlpha
-                    }
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(spec.widthFraction)
-                        .height(26.dp)
-                        .clip(JetMeloShapes.full)
-                        .skeletonShimmerFill(
-                            baseColor = baseColor,
-                            highlightColor = highlightColor,
-                            sweepWidthPx = sweepWidthPx,
-                            shimmerProgressProvider = shimmerProgressProvider
-                        )
-                )
-                if (spec.translationFraction > 0f) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Box(
+                Spacer(modifier = Modifier.height(topOffset))
+
+                LyricSkeletonLines.forEachIndexed { index, spec ->
+                    val barColor = if (spec.isFocal) focalBase else normalBase
+                    val baseScale = if (spec.isFocal) 1f else 0.86f
+                    val baseAlpha = when {
+                        spec.isFocal -> 1f
+                        abs(index - 2) == 1 -> 0.72f
+                        else -> 0.52f
+                    }
+
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth(spec.translationFraction)
-                            .height(14.dp)
-                            .clip(JetMeloShapes.full)
-                            .skeletonShimmerFill(
-                                baseColor = baseColor,
-                                highlightColor = highlightColor,
-                                sweepWidthPx = sweepWidthPx,
-                                shimmerProgressProvider = shimmerProgressProvider
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp, horizontal = 4.dp)
+                            .graphicsLayer {
+                                val rowAlpha = computeSkeletonDissolveAlpha(dissolveProgressProvider(), index)
+                                val scale = baseScale * (0.94f + 0.06f * rowAlpha)
+                                scaleX = scale
+                                scaleY = scale
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                translationY = -10.dp.toPx() * (1f - rowAlpha)
+                                alpha = baseAlpha * rowAlpha
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(spec.widthFraction)
+                                .height(26.dp)
+                                .clip(JetMeloShapes.full)
+                                .background(barColor)
+                        )
+                        if (spec.translationFraction > 0f) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(spec.translationFraction)
+                                    .height(14.dp)
+                                    .clip(JetMeloShapes.full)
+                                    .background(barColor)
                             )
-                    )
+                        }
+                    }
                 }
             }
         }

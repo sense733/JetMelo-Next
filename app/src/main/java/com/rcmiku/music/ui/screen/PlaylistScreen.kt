@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -90,6 +91,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Size
@@ -108,8 +110,17 @@ import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.design.DetailCoverSkeleton
 import com.rcmiku.music.ui.design.DetailPlayBarSkeleton
 import com.rcmiku.music.ui.design.DetailTrackItemSkeleton
+import com.rcmiku.music.ui.design.SKELETON_EXIT_CUTOFF
+import com.rcmiku.music.ui.design.SkeletonBlurInBox
+import com.rcmiku.music.ui.design.SkeletonDefaults
+import com.rcmiku.music.ui.design.SkeletonShimmerContainer
+import com.rcmiku.music.ui.design.blurInReveal
+import com.rcmiku.music.ui.design.computeBlurInAlpha
+import com.rcmiku.music.ui.design.computeSkeletonExitAlpha
+import com.rcmiku.music.ui.design.quantizedBlurInLevelIndex
 import com.rcmiku.music.ui.design.rememberArtworkColors
-import com.rcmiku.music.ui.design.rememberShimmerBrush
+import com.rcmiku.music.ui.design.rememberBlurInEffects
+import com.rcmiku.music.ui.design.rememberSkeletonBlurInProgress
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
@@ -219,6 +230,31 @@ fun PlaylistScreen(
     val artworkAmbientShadowColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val artworkSpotShadowColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
 
+    val detail = playlistDetailState
+    val titleText = detail?.playlist?.name ?: initialTitle
+    val artworkUri = detail?.playlist?.coverImgUrl ?: initialArtworkUri
+    val hasArtwork = !artworkUri.isNullOrEmpty()
+    var sawCoverSkeleton by remember(playlistId) { mutableStateOf(!hasArtwork) }
+    if (!hasArtwork) {
+        sawCoverSkeleton = true
+    }
+    var coverImageReady by remember(playlistId, artworkUri) { mutableStateOf(!sawCoverSkeleton) }
+    val isCoverLoading = !hasArtwork || (sawCoverSkeleton && !coverImageReady)
+    val coverBlurInProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = isCoverLoading,
+        key = playlistId
+    )
+    val titleBlurInProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = titleText.isNullOrEmpty(),
+        key = playlistId
+    )
+    val tracksBlurInProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = detail == null && isLoading,
+        key = playlistId
+    )
+    val decalBlurEffects = rememberBlurInEffects(edgeTreatment = TileMode.Decal)
+    val clampBlurEffects = rememberBlurInEffects(edgeTreatment = TileMode.Clamp)
+
     with(sharedTransitionScope) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -241,9 +277,7 @@ fun PlaylistScreen(
                         )
                     }
 
-                    val playlist = playlistDetailState?.playlist
-                    val titleText = playlist?.name ?: initialTitle
-                    if (titleText != null) {
+                    if (!titleText.isNullOrEmpty()) {
                         val density = LocalDensity.current
                         val targetDistancePx = remember(density) { with(density) { 296.dp.toPx() } }
 
@@ -288,6 +322,14 @@ fun PlaylistScreen(
                                         scaleX = s
                                         scaleY = s
                                         transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                        val progress = titleBlurInProgress.value
+                                        alpha = computeBlurInAlpha(progress)
+                                        val blurIndex = quantizedBlurInLevelIndex(progress)
+                                        renderEffect = if (decalBlurEffects != null && blurIndex >= 0) {
+                                            decalBlurEffects[blurIndex]
+                                        } else {
+                                            null
+                                        }
                                     }
                             )
                         }
@@ -296,10 +338,6 @@ fun PlaylistScreen(
             },
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { padding ->
-            val detail = playlistDetailState
-            val artworkUri = detail?.playlist?.coverImgUrl ?: initialArtworkUri
-            val hasArtwork = !artworkUri.isNullOrEmpty()
-
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -362,6 +400,21 @@ fun PlaylistScreen(
                                             alpha = (1f - (fraction / 0.70f)).coerceIn(0f, 1f)
                                         }
                                 ) {
+                                    if (isCoverLoading || coverBlurInProgress.value < SKELETON_EXIT_CUTOFF) {
+                                        Box(
+                                            modifier = if (isCoverLoading) {
+                                                Modifier.fillMaxSize()
+                                            } else {
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        alpha = computeSkeletonExitAlpha(coverBlurInProgress.value)
+                                                    }
+                                            }
+                                        ) {
+                                            DetailCoverSkeleton(shimmerEnabled = isCoverLoading)
+                                        }
+                                    }
                                     if (hasArtwork) {
                                         val id = detail?.playlist?.id ?: playlistId
                                         val coverKey = remember(id) { id?.let { "cover_$it" } }
@@ -382,6 +435,15 @@ fun PlaylistScreen(
                                             model = imageRequest,
                                             contentDescription = detail?.playlist?.name ?: initialTitle,
                                             contentScale = ContentScale.Crop,
+                                            onState = { state ->
+                                                if (
+                                                    state is AsyncImagePainter.State.Success ||
+                                                    state is AsyncImagePainter.State.Error ||
+                                                    (state is AsyncImagePainter.State.Loading && state.painter != null)
+                                                ) {
+                                                    coverImageReady = true
+                                                }
+                                            },
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .then(
@@ -400,6 +462,21 @@ fun PlaylistScreen(
                                                     }
                                                 )
                                                 .graphicsLayer {
+                                                    if (sawCoverSkeleton) {
+                                                        if (isCoverLoading) {
+                                                            alpha = 0f
+                                                            renderEffect = null
+                                                        } else {
+                                                            val progress = coverBlurInProgress.value
+                                                            alpha = computeBlurInAlpha(progress)
+                                                            val blurIndex = quantizedBlurInLevelIndex(progress)
+                                                            renderEffect = if (clampBlurEffects != null && blurIndex >= 0) {
+                                                                clampBlurEffects[blurIndex]
+                                                            } else {
+                                                                null
+                                                            }
+                                                        }
+                                                    }
                                                     shadowElevation = if (sharedTransitionScope.isTransitionActive) {
                                                         0f
                                                     } else {
@@ -411,14 +488,11 @@ fun PlaylistScreen(
                                                     spotShadowColor = artworkSpotShadowColor
                                                 }
                                         )
-                                    } else {
-                                        DetailCoverSkeleton()
                                     }
                                 }
 
                                 Spacer(Modifier.height(16.dp))
 
-                                val titleText = detail?.playlist?.name ?: initialTitle
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -430,6 +504,17 @@ fun PlaylistScreen(
                                             collapseFractionProvider = { collapseFraction }
                                         )
                                     } else {
+                                        if (titleBlurInProgress.value < SKELETON_EXIT_CUTOFF) {
+                                            Box(
+                                                modifier = Modifier.graphicsLayer {
+                                                    alpha = computeSkeletonExitAlpha(titleBlurInProgress.value)
+                                                }
+                                            ) {
+                                                PlaylistTitleSkeleton(
+                                                    collapseFractionProvider = { collapseFraction }
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = titleText,
                                             style = MaterialTheme.typography.titleLarge.copy(
@@ -445,59 +530,71 @@ fun PlaylistScreen(
                                     }
                                 }
 
-                                if (detail != null) {
-                                    Spacer(Modifier.height(6.dp))
-
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .graphicsLayer {
-                                                alpha = (1f - (collapseFraction / 0.70f)).coerceIn(0f, 1f)
-                                            },
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = stringResource(
-                                                R.string.total_play_count,
-                                                formatPlayCount(detail.playlist.playCount)
-                                            ),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = " • ",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = formatTimestamp(detail.playlist.trackUpdateTime),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                SkeletonBlurInBox(
+                                    isLoading = detail == null && isLoading,
+                                    key = playlistId,
+                                    contentAlignment = Alignment.Center,
+                                    skeleton = {
+                                        PlaylistMetaSkeleton(
+                                            collapseFractionProvider = { collapseFraction }
                                         )
                                     }
+                                ) {
+                                    if (detail != null) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Spacer(Modifier.height(6.dp))
 
-                                    val description = detail.playlist.description
-                                    if (!description.isNullOrEmpty()) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            text = description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .padding(horizontal = 12.dp)
-                                                .graphicsLayer {
-                                                    alpha = (1f - (collapseFraction / 0.70f)).coerceIn(0f, 1f)
-                                                }
-                                        )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .graphicsLayer {
+                                                        alpha = (1f - (collapseFraction / 0.70f)).coerceIn(0f, 1f)
+                                                    },
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.total_play_count,
+                                                        formatPlayCount(detail.playlist.playCount)
+                                                    ),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = " • ",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = formatTimestamp(detail.playlist.trackUpdateTime),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+
+                                            val description = detail.playlist.description
+                                            if (!description.isNullOrEmpty()) {
+                                                Spacer(Modifier.height(6.dp))
+                                                Text(
+                                                    text = description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 12.dp)
+                                                        .graphicsLayer {
+                                                            alpha = (1f - (collapseFraction / 0.70f)).coerceIn(0f, 1f)
+                                                        }
+                                                )
+                                            }
+                                        }
                                     }
-                                } else if (isLoading) {
-                                    PlaylistMetaSkeleton(
-                                        collapseFractionProvider = { collapseFraction }
-                                    )
                                 }
                             }
                         }
@@ -519,6 +616,10 @@ fun PlaylistScreen(
                                     accentColor = pageArtworkColors.accentColor,
                                     onAccentColor = pageArtworkColors.onAccentColor,
                                     isLoading = isLoading,
+                                    modifier = Modifier.blurInReveal(
+                                        progressProvider = { tracksBlurInProgress.value },
+                                        blurEffects = decalBlurEffects
+                                    ),
                                     trailingContent = {
                                         val isSubscribed = playlistInfoState?.subscribed
                                         Box(
@@ -568,6 +669,10 @@ fun PlaylistScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .blurInReveal(
+                                        progressProvider = { tracksBlurInProgress.value },
+                                        blurEffects = decalBlurEffects
+                                    )
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                                     .clip(JetMeloShapes.medium)
                                     .background(
@@ -705,11 +810,12 @@ fun PlaylistScreen(
                         }
                         isLoading -> {
                             item(key = "skeleton_tracks") {
-                                val shimmerBrush = rememberShimmerBrush()
-                                Column {
-                                    DetailPlayBarSkeleton(brush = shimmerBrush)
-                                    repeat(8) {
-                                        DetailTrackItemSkeleton(brush = shimmerBrush)
+                                SkeletonShimmerContainer(modifier = Modifier.fillMaxWidth()) {
+                                    Column {
+                                        DetailPlayBarSkeleton(shimmerEnabled = false)
+                                        repeat(8) {
+                                            DetailTrackItemSkeleton(shimmerEnabled = false)
+                                        }
                                     }
                                 }
                             }
@@ -755,44 +861,57 @@ fun PlaylistScreen(
 private fun PlaylistTitleSkeleton(
     collapseFractionProvider: () -> Float
 ) {
-    val shimmerBrush = rememberShimmerBrush()
-    Box(
+    val baseColor = SkeletonDefaults.translucentBaseColor()
+    SkeletonShimmerContainer(
         modifier = Modifier
             .width(180.dp)
             .height(24.dp)
             .clip(JetMeloShapes.small)
-            .background(shimmerBrush, shape = JetMeloShapes.small)
             .graphicsLayer {
                 alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
-            }
-    )
+            },
+        announceLoading = false,
+        shineColor = SkeletonDefaults.translucentShineColor()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(baseColor, shape = JetMeloShapes.small)
+        )
+    }
 }
 
 @Composable
 private fun PlaylistMetaSkeleton(
     collapseFractionProvider: () -> Float
 ) {
-    val shimmerBrush = rememberShimmerBrush()
+    val baseColor = SkeletonDefaults.translucentBaseColor()
     Spacer(Modifier.height(8.dp))
-    Box(
-        modifier = Modifier
-            .width(130.dp)
-            .height(14.dp)
-            .clip(JetMeloShapes.extraSmall)
-            .background(shimmerBrush, shape = JetMeloShapes.extraSmall)
-            .graphicsLayer {
-                alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
-            }
-    )
-    Spacer(Modifier.height(6.dp))
-    Box(
-        modifier = Modifier
-            .width(200.dp)
-            .height(12.dp)
-            .clip(JetMeloShapes.extraSmall)
-            .background(shimmerBrush, shape = JetMeloShapes.extraSmall)
-            .graphicsLayer {
-                alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
-            }
-    )
+    SkeletonShimmerContainer(
+        modifier = Modifier.graphicsLayer {
+            alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
+        },
+        announceLoading = false,
+        shineColor = SkeletonDefaults.translucentShineColor()
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(130.dp)
+                    .height(14.dp)
+                    .clip(JetMeloShapes.extraSmall)
+                    .background(baseColor, shape = JetMeloShapes.extraSmall)
+            )
+            Box(
+                modifier = Modifier
+                    .width(200.dp)
+                    .height(12.dp)
+                    .clip(JetMeloShapes.extraSmall)
+                    .background(baseColor, shape = JetMeloShapes.extraSmall)
+            )
+        }
+    }
 }

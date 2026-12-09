@@ -3,13 +3,13 @@ package com.rcmiku.music.ui.design
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,32 +33,52 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import com.rcmiku.music.R
 import com.rcmiku.music.constants.ListItemHeight
 import com.rcmiku.music.constants.ListThumbnailSize
 import com.rcmiku.music.ui.theme.AdaptiveArtworkShape
 import com.rcmiku.music.constants.ThumbnailCornerRadius
 import com.rcmiku.music.ui.theme.JetMeloShapes
+import kotlin.math.roundToInt
 
 @Composable
 fun EmptyState(
@@ -116,38 +136,191 @@ fun EmptyState(
     }
 }
 
-@Composable
-fun rememberShimmerBrush(enabled: Boolean = true): Brush {
-    val baseColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.28f)
-    val highlightColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.08f)
-    if (!enabled) {
-        return Brush.linearGradient(
-            colors = listOf(baseColor, baseColor)
-        )
+internal const val SKELETON_SHIMMER_DURATION_MS = 1500
+internal const val SKELETON_SHINE_WIDTH_FRACTION = 0.40f
+internal const val SKELETON_SHINE_SLANT_TAN = 0.35f
+
+internal fun computeSkeletonShineLayerWidthPx(
+    containerWidthPx: Float,
+    containerHeightPx: Float
+): Float {
+    if (containerWidthPx <= 0f || containerHeightPx <= 0f) return 0f
+    return containerWidthPx * SKELETON_SHINE_WIDTH_FRACTION +
+        containerHeightPx * SKELETON_SHINE_SLANT_TAN
+}
+
+internal fun computeSkeletonShineTranslationX(
+    containerWidthPx: Float,
+    layerWidthPx: Float,
+    progress: Float
+): Float {
+    if (containerWidthPx <= 0f || layerWidthPx <= 0f) return 0f
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    return -layerWidthPx + (containerWidthPx + layerWidthPx) * clampedProgress
+}
+
+/**
+ * Default color tokens and helpers for skeleton placeholder shapes and shimmer highlight overlays.
+ */
+object SkeletonDefaults {
+    @Composable
+    fun isDarkTheme(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+    /**
+     * Returns an opaque placeholder fill matching 7% black on light surfaces and 8% white on dark
+     * surfaces so [BlendMode.SrcAtop] can composite the sweep strictly inside placeholder bounds.
+     */
+    @Composable
+    fun baseColor(
+        surfaceBackground: Color = MaterialTheme.colorScheme.background
+    ): Color {
+        val overlay = if (isDarkTheme()) {
+            Color.White.copy(alpha = 0.08f)
+        } else {
+            Color.Black.copy(alpha = 0.07f)
+        }
+        return overlay.compositeOver(surfaceBackground)
     }
-    val bandWidth = 800f
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translateAnim by transition.animateFloat(
-        initialValue = -bandWidth,
-        targetValue = 2200f,
+
+    /**
+     * Returns a translucent placeholder fill for skeletons rendered over non-uniform washes.
+     */
+    @Composable
+    fun translucentBaseColor(): Color = if (isDarkTheme()) {
+        Color(0xFF8A8D96).copy(alpha = 0.16f)
+    } else {
+        Color.Black.copy(alpha = 0.07f)
+    }
+
+    @Composable
+    fun shineColor(): Color = if (isDarkTheme()) {
+        Color.White.copy(alpha = 0.10f)
+    } else {
+        Color.White.copy(alpha = 0.75f)
+    }
+
+    @Composable
+    fun translucentShineColor(): Color = if (isDarkTheme()) {
+        Color.White.copy(alpha = 0.45f)
+    } else {
+        Color.White.copy(alpha = 0.75f)
+    }
+}
+
+/**
+ * Returns an infinite 0..1 progress state for a 1500ms linear sweep, or `null` when disabled.
+ */
+@Composable
+fun rememberSkeletonShimmerProgress(enabled: Boolean = true): State<Float>? {
+    if (!enabled) return null
+    val transition = rememberInfiniteTransition(label = "skeleton_shimmer")
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            animation = tween(
+                durationMillis = SKELETON_SHIMMER_DURATION_MS,
+                easing = LinearEasing
+            ),
             repeatMode = RepeatMode.Restart
         ),
-        label = "shimmer_anim"
+        label = "skeleton_shimmer_progress"
     )
+}
 
-    val shimmerColors = listOf(
-        baseColor,
-        highlightColor,
-        baseColor,
-    )
+/**
+ * Wraps static grey skeleton placeholders and sweeps a single GPU-translated horizontal shine band
+ * across them without recomposing child placeholders or re-allocating brushes per frame.
+ */
+@Composable
+fun SkeletonShimmerContainer(
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    announceLoading: Boolean = true,
+    shineColor: Color = SkeletonDefaults.shineColor(),
+    progressState: State<Float>? = rememberSkeletonShimmerProgress(enabled = enabled),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val loadingDescription = if (announceLoading) stringResource(R.string.loading) else null
+    val containerModifier = modifier
+        .clipToBounds()
+        .then(
+            if (loadingDescription != null) {
+                Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = loadingDescription
+                }
+            } else {
+                Modifier
+            }
+        )
+        .then(
+            if (progressState != null) {
+                Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            } else {
+                Modifier
+            }
+        )
 
-    return Brush.linearGradient(
-        colors = shimmerColors,
-        start = Offset(x = translateAnim, y = translateAnim),
-        end = Offset(x = translateAnim + bandWidth, y = translateAnim + bandWidth)
-    )
+    Box(modifier = containerModifier) {
+        content()
+        if (progressState != null) {
+            var containerWidthPx by remember { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .layout { measurable, constraints ->
+                        val containerW = constraints.maxWidth.coerceAtLeast(0)
+                        val containerH = constraints.maxHeight.coerceAtLeast(0)
+                        containerWidthPx = containerW.toFloat()
+                        val layerW = computeSkeletonShineLayerWidthPx(
+                            containerWidthPx = containerW.toFloat(),
+                            containerHeightPx = containerH.toFloat()
+                        ).roundToInt().coerceAtLeast(0)
+                        val placeable = measurable.measure(
+                            Constraints.fixed(layerW, containerH)
+                        )
+                        layout(containerW, containerH) {
+                            placeable.place(0, 0)
+                        }
+                    }
+                    .graphicsLayer {
+                        translationX = computeSkeletonShineTranslationX(
+                            containerWidthPx = containerWidthPx,
+                            layerWidthPx = size.width,
+                            progress = progressState.value
+                        )
+                        blendMode = BlendMode.SrcAtop
+                    }
+                    .drawWithCache {
+                        val slantOffset = size.height * SKELETON_SHINE_SLANT_TAN
+                        val shineWidth = (size.width - slantOffset).coerceAtLeast(0f)
+                        val brush = if (shineWidth > 0f) {
+                            Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, shineColor, Color.Transparent),
+                                startX = 0f,
+                                endX = shineWidth
+                            )
+                        } else {
+                            null
+                        }
+                        onDrawBehind {
+                            if (brush != null && shineWidth > 0f && size.height > 0f) {
+                                withTransform({
+                                    translate(left = slantOffset)
+                                }) {
+                                    drawContext.canvas.skew(-SKELETON_SHINE_SLANT_TAN, 0f)
+                                    drawRect(
+                                        brush = brush,
+                                        size = Size(shineWidth, size.height)
+                                    )
+                                }
+                            }
+                        }
+                    }
+            )
+        }
+    }
 }
 
 @Composable
@@ -155,12 +328,17 @@ fun SkeletonPlaceholder(
     modifier: Modifier = Modifier,
     shape: CornerBasedShape = JetMeloShapes.medium
 ) {
-    val brush = rememberShimmerBrush()
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(brush, shape = shape)
-    )
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(
+        modifier = modifier.clip(shape),
+        announceLoading = false
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(baseColor, shape = shape)
+        )
+    }
 }
 
 /**
@@ -175,8 +353,7 @@ fun ShimmerAsyncImage(
     shape: Shape,
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop,
-    shimmerBrush: Brush? = null
+    contentScale: ContentScale = ContentScale.Crop
 ) {
     var painterState by remember(model) {
         mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
@@ -189,25 +366,41 @@ fun ShimmerAsyncImage(
     val isError = painterState is AsyncImagePainter.State.Error || model == null
     val showShimmer = !hasDisplayableImage && !isError
 
-    val targetAlpha = if (hasDisplayableImage) 1f else 0f
-    val imageAlphaState = animateFloatAsState(
-        targetValue = targetAlpha,
-        animationSpec = tween(durationMillis = if (sawLoading) 220 else 0),
-        label = "shimmer_image_alpha"
+    val revealProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = showShimmer && sawLoading,
+        key = model
     )
+    val blurEffects = rememberBlurInEffects(edgeTreatment = TileMode.Clamp)
+    val showExitingSkeleton by remember(model, revealProgress) {
+        derivedStateOf { revealProgress.value < SKELETON_EXIT_CUTOFF }
+    }
 
     Box(modifier = modifier.clip(shape)) {
-        if (!hasDisplayableImage) {
-            val placeholderBrush = if (showShimmer) {
-                shimmerBrush ?: rememberShimmerBrush(enabled = true)
+        if (!hasDisplayableImage || (sawLoading && showExitingSkeleton)) {
+            val placeholderColor = if (showShimmer || hasDisplayableImage) {
+                SkeletonDefaults.baseColor()
             } else {
-                SolidColor(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f))
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f)
             }
-            Box(
+            SkeletonShimmerContainer(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(brush = placeholderBrush)
-            )
+                    .graphicsLayer {
+                        alpha = if (hasDisplayableImage) {
+                            computeSkeletonExitAlpha(revealProgress.value)
+                        } else {
+                            1f
+                        }
+                    },
+                enabled = showShimmer,
+                announceLoading = false
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(color = placeholderColor)
+                )
+            }
         }
 
         AsyncImage(
@@ -223,16 +416,31 @@ fun ShimmerAsyncImage(
             modifier = Modifier
                 .fillMaxSize()
                 .then(imageModifier)
-                .graphicsLayer { alpha = imageAlphaState.value }
+                .graphicsLayer {
+                    if (!hasDisplayableImage) {
+                        alpha = 0f
+                        renderEffect = null
+                    } else {
+                        val progress = revealProgress.value
+                        alpha = computeBlurInAlpha(progress)
+                        val blurIndex = quantizedBlurInLevelIndex(progress)
+                        renderEffect = if (blurEffects != null && blurIndex >= 0) {
+                            blurEffects[blurIndex]
+                        } else {
+                            null
+                        }
+                    }
+                }
         )
     }
 }
 
 @Composable
 fun HeroBannerSkeleton(
-    modifier: Modifier = Modifier,
-    brush: Brush = rememberShimmerBrush()
+    modifier: Modifier = Modifier
 ) {
+    val cardSurface = MaterialTheme.colorScheme.surfaceContainerHigh
+    val baseColor = SkeletonDefaults.baseColor(surfaceBackground = cardSurface)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -243,63 +451,67 @@ fun HeroBannerSkeleton(
                 .fillMaxWidth()
                 .height(132.dp)
                 .clip(JetMeloShapes.extraLarge)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(cardSurface)
                 .padding(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically
+            SkeletonShimmerContainer(
+                modifier = Modifier.fillMaxSize()
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(1f)
-                        .clip(JetMeloShapes.medium)
-                        .background(brush)
-                )
-
-                Spacer(modifier = Modifier.width(14.dp))
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .width(64.dp)
-                                .height(16.dp)
-                                .clip(JetMeloShapes.full)
-                                .background(brush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(130.dp)
-                                .height(18.dp)
-                                .clip(JetMeloShapes.small)
-                                .background(brush)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(180.dp)
-                                .height(14.dp)
-                                .clip(JetMeloShapes.small)
-                                .background(brush)
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .aspectRatio(1f)
+                            .clip(JetMeloShapes.medium)
+                            .background(baseColor)
+                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(JetMeloShapes.full)
-                                .background(brush)
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(16.dp)
+                                    .clip(JetMeloShapes.full)
+                                    .background(baseColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(130.dp)
+                                    .height(18.dp)
+                                    .clip(JetMeloShapes.small)
+                                    .background(baseColor)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(180.dp)
+                                    .height(14.dp)
+                                    .clip(JetMeloShapes.small)
+                                    .background(baseColor)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(JetMeloShapes.full)
+                                    .background(baseColor)
+                            )
+                        }
                     }
                 }
             }
@@ -309,43 +521,44 @@ fun HeroBannerSkeleton(
 
 @Composable
 fun PlaylistsRowSkeleton(
-    modifier: Modifier = Modifier,
-    brush: Brush = rememberShimmerBrush()
+    modifier: Modifier = Modifier
 ) {
-    LazyRow(
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        userScrollEnabled = false
-    ) {
-        items(4) {
-            Column(
-                modifier = Modifier.width(160.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp)
-                        .clip(JetMeloShapes.large)
-                        .background(brush)
-                )
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.9f)
-                        .height(16.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(brush)
-                )
-                Spacer(Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.55f)
-                        .height(14.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(brush)
-                )
-                Spacer(Modifier.height(8.dp))
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(modifier = modifier) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false
+        ) {
+            items(4) {
+                Column(
+                    modifier = Modifier.width(160.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(JetMeloShapes.large)
+                            .background(baseColor)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.9f)
+                            .height(16.dp)
+                            .clip(JetMeloShapes.extraSmall)
+                            .background(baseColor)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(14.dp)
+                            .clip(JetMeloShapes.extraSmall)
+                            .background(baseColor)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
             }
         }
     }
@@ -353,52 +566,56 @@ fun PlaylistsRowSkeleton(
 
 @Composable
 fun DailySongsGridSkeleton(
-    modifier: Modifier = Modifier,
-    brush: Brush = rememberShimmerBrush()
+    modifier: Modifier = Modifier
 ) {
-    LazyHorizontalGrid(
-        rows = GridCells.Fixed(4),
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(
         modifier = modifier
             .fillMaxWidth()
-            .height(ListItemHeight * 4),
-        contentPadding = PaddingValues(horizontal = 10.dp),
-        userScrollEnabled = false
+            .height(ListItemHeight * 4)
     ) {
-        items(8) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .width(340.dp)
-                    .height(ListItemHeight)
-                    .padding(horizontal = 6.dp)
-            ) {
-                Box(
+        LazyHorizontalGrid(
+            rows = GridCells.Fixed(4),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            userScrollEnabled = false
+        ) {
+            items(8) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .padding(6.dp)
-                        .size(ListThumbnailSize)
-                        .clip(ContinuousRoundedRectangle(ThumbnailCornerRadius))
-                        .background(brush)
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .width(340.dp)
+                        .height(ListItemHeight)
+                        .padding(horizontal = 6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.7f)
-                            .height(16.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(brush)
+                            .padding(6.dp)
+                            .size(ListThumbnailSize)
+                            .clip(ContinuousRoundedRectangle(ThumbnailCornerRadius))
+                            .background(baseColor)
                     )
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.45f)
-                            .height(12.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(brush)
-                    )
+                            .weight(1f)
+                            .padding(horizontal = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.7f)
+                                .height(16.dp)
+                                .clip(JetMeloShapes.extraSmall)
+                                .background(baseColor)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(12.dp)
+                                .clip(JetMeloShapes.extraSmall)
+                                .background(baseColor)
+                        )
+                    }
                 }
             }
         }
@@ -409,67 +626,69 @@ fun DailySongsGridSkeleton(
 fun PlaylistDetailSkeleton(
     modifier: Modifier = Modifier,
     showCoverSkeleton: Boolean = true,
-    brush: Brush = rememberShimmerBrush(),
     bottomContentPadding: Dp = 0.dp
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomContentPadding),
-        userScrollEnabled = false
-    ) {
-        item(key = "skeleton_header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (showCoverSkeleton) {
-                    DetailCoverSkeleton(brush = brush)
-                } else {
-                    Spacer(Modifier.size(220.dp))
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomContentPadding),
+            userScrollEnabled = false
+        ) {
+            item(key = "skeleton_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (showCoverSkeleton) {
+                        DetailCoverSkeleton(shimmerEnabled = false)
+                    } else {
+                        Spacer(Modifier.size(220.dp))
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(24.dp)
+                            .clip(JetMeloShapes.small)
+                            .background(baseColor)
+                    )
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .width(130.dp)
+                            .height(14.dp)
+                            .clip(JetMeloShapes.extraSmall)
+                            .background(baseColor)
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .width(220.dp)
+                            .height(12.dp)
+                            .clip(JetMeloShapes.extraSmall)
+                            .background(baseColor)
+                    )
+
+                    Spacer(Modifier.height(16.dp))
                 }
-
-                Spacer(Modifier.height(16.dp))
-
-                Box(
-                    modifier = Modifier
-                        .width(180.dp)
-                        .height(24.dp)
-                        .clip(JetMeloShapes.small)
-                        .background(brush)
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .width(130.dp)
-                        .height(14.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(brush)
-                )
-
-                Spacer(Modifier.height(6.dp))
-
-                Box(
-                    modifier = Modifier
-                        .width(220.dp)
-                        .height(12.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(brush)
-                )
-
-                Spacer(Modifier.height(16.dp))
             }
-        }
 
-        item(key = "skeleton_play_bar") {
-            DetailPlayBarSkeleton(brush = brush)
-        }
+            item(key = "skeleton_play_bar") {
+                DetailPlayBarSkeleton(shimmerEnabled = false)
+            }
 
-        items(count = 8, key = { index -> "skeleton_track_$index" }) {
-            DetailTrackItemSkeleton(brush = brush)
+            items(count = 8, key = { index -> "skeleton_track_$index" }) {
+                DetailTrackItemSkeleton(shimmerEnabled = false)
+            }
         }
     }
 }
@@ -477,9 +696,12 @@ fun PlaylistDetailSkeleton(
 @Composable
 fun DetailCoverSkeleton(
     modifier: Modifier = Modifier,
-    brush: Brush = rememberShimmerBrush()
+    shimmerEnabled: Boolean = true
 ) {
-    Box(
+    val baseColor = SkeletonDefaults.baseColor(
+        surfaceBackground = MaterialTheme.colorScheme.surfaceContainerHigh
+    )
+    SkeletonShimmerContainer(
         modifier = modifier
             .size(220.dp)
             .shadow(
@@ -488,93 +710,110 @@ fun DetailCoverSkeleton(
                 ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
                 spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
             )
-            .clip(JetMeloShapes.medium)
-            .background(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = JetMeloShapes.medium
-            )
-            .background(
-                brush = brush,
-                shape = JetMeloShapes.medium
-            )
-    )
+            .clip(JetMeloShapes.medium),
+        enabled = shimmerEnabled,
+        announceLoading = shimmerEnabled
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    color = baseColor,
+                    shape = JetMeloShapes.medium
+                )
+        )
+    }
 }
 
 @Composable
 fun DetailPlayBarSkeleton(
     modifier: Modifier = Modifier,
-    brush: Brush = rememberShimmerBrush()
+    shimmerEnabled: Boolean = true
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(
+        modifier = modifier.fillMaxWidth(),
+        enabled = shimmerEnabled,
+        announceLoading = false
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .width(140.dp)
-                .height(44.dp)
-                .clip(JetMeloShapes.large)
-                .background(brush, shape = JetMeloShapes.large)
-        )
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(JetMeloShapes.full)
-                .background(brush, shape = JetMeloShapes.full)
-        )
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(140.dp)
+                    .height(44.dp)
+                    .clip(JetMeloShapes.large)
+                    .background(baseColor, shape = JetMeloShapes.large)
+            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(JetMeloShapes.full)
+                    .background(baseColor, shape = JetMeloShapes.full)
+            )
+        }
     }
 }
 
 @Composable
 fun DetailTrackItemSkeleton(
     modifier: Modifier = Modifier,
-    brush: Brush = rememberShimmerBrush()
+    shimmerEnabled: Boolean = true
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(
+        modifier = modifier.fillMaxWidth(),
+        enabled = shimmerEnabled,
+        announceLoading = false
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(44.dp)
-                .clip(AdaptiveArtworkShape)
-                .background(brush, shape = AdaptiveArtworkShape)
-        )
-
-        Spacer(Modifier.width(14.dp))
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.65f)
-                    .height(16.dp)
-                    .clip(JetMeloShapes.extraSmall)
-                    .background(brush, shape = JetMeloShapes.extraSmall)
+                    .size(44.dp)
+                    .clip(AdaptiveArtworkShape)
+                    .background(baseColor, shape = AdaptiveArtworkShape)
             )
+
+            Spacer(Modifier.width(14.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.65f)
+                        .height(16.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.4f)
+                        .height(12.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+            }
+
+            Spacer(Modifier.width(12.dp))
+
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.4f)
-                    .height(12.dp)
-                    .clip(JetMeloShapes.extraSmall)
-                    .background(brush, shape = JetMeloShapes.extraSmall)
+                    .size(24.dp)
+                    .clip(JetMeloShapes.full)
+                    .background(baseColor, shape = JetMeloShapes.full)
             )
         }
-
-        Spacer(Modifier.width(12.dp))
-
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(JetMeloShapes.full)
-                .background(brush, shape = JetMeloShapes.full)
-        )
     }
 }

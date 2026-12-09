@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -86,6 +87,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.rcmiku.music.LocalPlayerController
@@ -102,8 +104,17 @@ import com.rcmiku.music.ui.components.StickyPlayAllBar
 import com.rcmiku.music.ui.design.DetailCoverSkeleton
 import com.rcmiku.music.ui.design.DetailPlayBarSkeleton
 import com.rcmiku.music.ui.design.DetailTrackItemSkeleton
+import com.rcmiku.music.ui.design.SKELETON_EXIT_CUTOFF
+import com.rcmiku.music.ui.design.SkeletonBlurInBox
+import com.rcmiku.music.ui.design.SkeletonDefaults
+import com.rcmiku.music.ui.design.SkeletonShimmerContainer
+import com.rcmiku.music.ui.design.blurInReveal
+import com.rcmiku.music.ui.design.computeBlurInAlpha
+import com.rcmiku.music.ui.design.computeSkeletonExitAlpha
+import com.rcmiku.music.ui.design.quantizedBlurInLevelIndex
 import com.rcmiku.music.ui.design.rememberArtworkColors
-import com.rcmiku.music.ui.design.rememberShimmerBrush
+import com.rcmiku.music.ui.design.rememberBlurInEffects
+import com.rcmiku.music.ui.design.rememberSkeletonBlurInProgress
 import com.rcmiku.music.ui.icons.LibraryAdd
 import com.rcmiku.music.ui.icons.LibraryAddCheck
 import com.rcmiku.music.ui.navigation.ArtistNav
@@ -204,6 +215,31 @@ fun AlbumScreen(
     val artworkAmbientShadowColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val artworkSpotShadowColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
 
+    val detail = albumDetailState?.getOrNull()
+    val titleText = detail?.album?.name ?: initialTitle
+    val artworkUri = detail?.album?.picUrl ?: initialArtworkUri
+    val hasArtwork = !artworkUri.isNullOrEmpty()
+    var sawCoverSkeleton by remember(albumId) { mutableStateOf(!hasArtwork) }
+    if (!hasArtwork) {
+        sawCoverSkeleton = true
+    }
+    var coverImageReady by remember(albumId, artworkUri) { mutableStateOf(!sawCoverSkeleton) }
+    val isCoverLoading = !hasArtwork || (sawCoverSkeleton && !coverImageReady)
+    val coverBlurInProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = isCoverLoading,
+        key = albumId
+    )
+    val titleBlurInProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = titleText.isNullOrEmpty(),
+        key = albumId
+    )
+    val tracksBlurInProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = detail == null && isLoading,
+        key = albumId
+    )
+    val decalBlurEffects = rememberBlurInEffects(edgeTreatment = TileMode.Decal)
+    val clampBlurEffects = rememberBlurInEffects(edgeTreatment = TileMode.Clamp)
+
     with(sharedTransitionScope) {
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -226,9 +262,7 @@ fun AlbumScreen(
                         )
                     }
 
-                    val album = albumDetailState?.getOrNull()?.album
-                    val titleText = album?.name ?: initialTitle
-                    if (titleText != null) {
+                    if (!titleText.isNullOrEmpty()) {
                         val density = LocalDensity.current
                         val targetDistancePx = remember(density) { with(density) { 296.dp.toPx() } }
 
@@ -273,6 +307,14 @@ fun AlbumScreen(
                                         scaleX = s
                                         scaleY = s
                                         transformOrigin = TransformOrigin(0.5f, 0.5f)
+                                        val progress = titleBlurInProgress.value
+                                        alpha = computeBlurInAlpha(progress)
+                                        val blurIndex = quantizedBlurInLevelIndex(progress)
+                                        renderEffect = if (decalBlurEffects != null && blurIndex >= 0) {
+                                            decalBlurEffects[blurIndex]
+                                        } else {
+                                            null
+                                        }
                                     }
                             )
                         }
@@ -280,11 +322,6 @@ fun AlbumScreen(
                 }
             },
         ) { padding ->
-            val result = albumDetailState
-            val detail = result?.getOrNull()
-            val artworkUri = detail?.album?.picUrl ?: initialArtworkUri
-            val hasArtwork = !artworkUri.isNullOrEmpty()
-
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -347,6 +384,21 @@ fun AlbumScreen(
                                             alpha = (1f - (fraction / 0.70f)).coerceIn(0f, 1f)
                                         }
                                 ) {
+                                    if (isCoverLoading || coverBlurInProgress.value < SKELETON_EXIT_CUTOFF) {
+                                        Box(
+                                            modifier = if (isCoverLoading) {
+                                                Modifier.fillMaxSize()
+                                            } else {
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        alpha = computeSkeletonExitAlpha(coverBlurInProgress.value)
+                                                    }
+                                            }
+                                        ) {
+                                            DetailCoverSkeleton(shimmerEnabled = isCoverLoading)
+                                        }
+                                    }
                                     if (hasArtwork) {
                                         val id = detail?.album?.id ?: albumId
                                         val coverKey = remember(id) { id?.let { "cover_$it" } }
@@ -367,6 +419,15 @@ fun AlbumScreen(
                                             model = imageRequest,
                                             contentDescription = detail?.album?.name ?: initialTitle,
                                             contentScale = ContentScale.Crop,
+                                            onState = { state ->
+                                                if (
+                                                    state is AsyncImagePainter.State.Success ||
+                                                    state is AsyncImagePainter.State.Error ||
+                                                    (state is AsyncImagePainter.State.Loading && state.painter != null)
+                                                ) {
+                                                    coverImageReady = true
+                                                }
+                                            },
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .then(
@@ -385,6 +446,21 @@ fun AlbumScreen(
                                                     }
                                                 )
                                                 .graphicsLayer {
+                                                    if (sawCoverSkeleton) {
+                                                        if (isCoverLoading) {
+                                                            alpha = 0f
+                                                            renderEffect = null
+                                                        } else {
+                                                            val progress = coverBlurInProgress.value
+                                                            alpha = computeBlurInAlpha(progress)
+                                                            val blurIndex = quantizedBlurInLevelIndex(progress)
+                                                            renderEffect = if (clampBlurEffects != null && blurIndex >= 0) {
+                                                                clampBlurEffects[blurIndex]
+                                                            } else {
+                                                                null
+                                                            }
+                                                        }
+                                                    }
                                                     shadowElevation = if (sharedTransitionScope.isTransitionActive) {
                                                         0f
                                                     } else {
@@ -396,14 +472,11 @@ fun AlbumScreen(
                                                     spotShadowColor = artworkSpotShadowColor
                                                 }
                                         )
-                                    } else {
-                                        DetailCoverSkeleton()
                                     }
                                 }
 
                                 Spacer(Modifier.height(16.dp))
 
-                                val titleText = detail?.album?.name ?: initialTitle
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -415,6 +488,17 @@ fun AlbumScreen(
                                             collapseFractionProvider = { collapseFraction }
                                         )
                                     } else {
+                                        if (titleBlurInProgress.value < SKELETON_EXIT_CUTOFF) {
+                                            Box(
+                                                modifier = Modifier.graphicsLayer {
+                                                    alpha = computeSkeletonExitAlpha(titleBlurInProgress.value)
+                                                }
+                                            ) {
+                                                AlbumTitleSkeleton(
+                                                    collapseFractionProvider = { collapseFraction }
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = titleText,
                                             style = MaterialTheme.typography.titleLarge.copy(
@@ -432,41 +516,48 @@ fun AlbumScreen(
 
                                 Spacer(Modifier.height(4.dp))
 
-                                if (detail != null) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.graphicsLayer {
-                                            alpha = (1f - (collapseFraction / 0.70f)).coerceIn(0f, 1f)
-                                        }
-                                    ) {
-                                        Text(
-                                            text = detail.album.artist.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier
-                                                .clip(JetMeloShapes.small)
-                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                                .clickable(role = Role.Button) {
-                                                    navController.navigate(ArtistNav(artistId = detail.album.artist.id))
-                                                }
-                                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-
-                                        Spacer(Modifier.height(4.dp))
-
-                                        Text(
-                                            text = formatTimestamp(detail.album.publishTime),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center
+                                SkeletonBlurInBox(
+                                    isLoading = detail == null && isLoading,
+                                    key = albumId,
+                                    contentAlignment = Alignment.Center,
+                                    skeleton = {
+                                        AlbumMetaSkeleton(
+                                            collapseFractionProvider = { collapseFraction }
                                         )
                                     }
-                                } else if (isLoading) {
-                                    AlbumMetaSkeleton(
-                                        collapseFractionProvider = { collapseFraction }
-                                    )
+                                ) {
+                                    if (detail != null) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.graphicsLayer {
+                                                alpha = (1f - (collapseFraction / 0.70f)).coerceIn(0f, 1f)
+                                            }
+                                        ) {
+                                            Text(
+                                                text = detail.album.artist.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier
+                                                    .clip(JetMeloShapes.small)
+                                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                    .clickable(role = Role.Button) {
+                                                        navController.navigate(ArtistNav(artistId = detail.album.artist.id))
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+
+                                            Spacer(Modifier.height(4.dp))
+
+                                            Text(
+                                                text = formatTimestamp(detail.album.publishTime),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -488,6 +579,10 @@ fun AlbumScreen(
                                     accentColor = pageArtworkColors.accentColor,
                                     onAccentColor = pageArtworkColors.onAccentColor,
                                     isLoading = isLoading,
+                                    modifier = Modifier.blurInReveal(
+                                        progressProvider = { tracksBlurInProgress.value },
+                                        blurEffects = decalBlurEffects
+                                    ),
                                     trailingContent = {
                                         val isSub = albumInfoState?.isSub
                                         Box(
@@ -539,6 +634,10 @@ fun AlbumScreen(
                                     isActive = currentMediaId == song.id,
                                     albumIndex = index + 1,
                                     modifier = Modifier
+                                        .blurInReveal(
+                                            progressProvider = { tracksBlurInProgress.value },
+                                            blurEffects = decalBlurEffects
+                                        )
                                         .clip(JetMeloShapes.small)
                                         .clickable {
                                             mediaController?.setPlaylist(detail.songs)
@@ -560,11 +659,12 @@ fun AlbumScreen(
                         }
                         isLoading -> {
                             item(key = "skeleton_tracks") {
-                                val shimmerBrush = rememberShimmerBrush()
-                                Column {
-                                    DetailPlayBarSkeleton(brush = shimmerBrush)
-                                    repeat(8) {
-                                        DetailTrackItemSkeleton(brush = shimmerBrush)
+                                SkeletonShimmerContainer(modifier = Modifier.fillMaxWidth()) {
+                                    Column {
+                                        DetailPlayBarSkeleton(shimmerEnabled = false)
+                                        repeat(8) {
+                                            DetailTrackItemSkeleton(shimmerEnabled = false)
+                                        }
                                     }
                                 }
                             }
@@ -610,44 +710,56 @@ fun AlbumScreen(
 private fun AlbumTitleSkeleton(
     collapseFractionProvider: () -> Float
 ) {
-    val shimmerBrush = rememberShimmerBrush()
-    Box(
+    val baseColor = SkeletonDefaults.translucentBaseColor()
+    SkeletonShimmerContainer(
         modifier = Modifier
             .width(180.dp)
             .height(24.dp)
             .clip(JetMeloShapes.small)
-            .background(shimmerBrush, shape = JetMeloShapes.small)
             .graphicsLayer {
                 alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
-            }
-    )
+            },
+        announceLoading = false,
+        shineColor = SkeletonDefaults.translucentShineColor()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(baseColor, shape = JetMeloShapes.small)
+        )
+    }
 }
 
 @Composable
 private fun AlbumMetaSkeleton(
     collapseFractionProvider: () -> Float
 ) {
-    val shimmerBrush = rememberShimmerBrush()
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val baseColor = SkeletonDefaults.translucentBaseColor()
+    SkeletonShimmerContainer(
         modifier = Modifier.graphicsLayer {
             alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
-        }
+        },
+        announceLoading = false,
+        shineColor = SkeletonDefaults.translucentShineColor()
     ) {
-        Box(
-            modifier = Modifier
-                .width(100.dp)
-                .height(18.dp)
-                .clip(JetMeloShapes.small)
-                .background(shimmerBrush, shape = JetMeloShapes.small)
-        )
-        Box(
-            modifier = Modifier
-                .width(70.dp)
-                .height(14.dp)
-                .clip(JetMeloShapes.extraSmall)
-                .background(shimmerBrush, shape = JetMeloShapes.extraSmall)
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(100.dp)
+                    .height(18.dp)
+                    .clip(JetMeloShapes.small)
+                    .background(baseColor, shape = JetMeloShapes.small)
+            )
+            Box(
+                modifier = Modifier
+                    .width(70.dp)
+                    .height(14.dp)
+                    .clip(JetMeloShapes.extraSmall)
+                    .background(baseColor, shape = JetMeloShapes.extraSmall)
+            )
+        }
     }
 }

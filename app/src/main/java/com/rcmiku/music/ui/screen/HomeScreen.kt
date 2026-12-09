@@ -1,13 +1,8 @@
 package com.rcmiku.music.ui.screen
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -73,8 +68,6 @@ import coil3.request.crossfade
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
-import com.rcmiku.music.constants.DURATION_ENTER
-import com.rcmiku.music.constants.DURATION_EXIT_SHORT
 import com.rcmiku.music.constants.ListItemHeight
 import com.rcmiku.music.constants.NAV_TRANSITION_DURATION
 import com.rcmiku.music.constants.ncmCookieKey
@@ -87,6 +80,7 @@ import com.rcmiku.music.ui.design.DailySongsGridSkeleton
 import com.rcmiku.music.ui.design.PlaylistsRowSkeleton
 import com.rcmiku.music.ui.design.SectionHeader
 import com.rcmiku.music.ui.design.ShimmerAsyncImage
+import com.rcmiku.music.ui.design.SkeletonBlurInBox
 import com.rcmiku.music.ui.navigation.JetMeloBoundsTransform
 import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.Screen
@@ -237,14 +231,16 @@ fun HomeScreen(
                             )
                         }
 
-                        AnimatedContent(
-                            targetState = playlistTarget,
-                            transitionSpec = {
-                                fadeIn(animationSpec = tween(DURATION_ENTER)) togetherWith fadeOut(animationSpec = tween(DURATION_EXIT_SHORT))
-                            },
-                            contentKey = { playlists -> playlists?.map { it.id } },
-                            label = "playlists_crossfade"
-                        ) { playlists ->
+                        val isPlaylistsFailure =
+                            recommendPlaylistState?.isFailure == true && personalizedPlaylistState?.isFailure == true
+                        val isPlaylistsLoading = playlistTarget == null && !isPlaylistsFailure
+
+                        SkeletonBlurInBox(
+                            isLoading = isPlaylistsLoading,
+                            modifier = Modifier.fillMaxWidth(),
+                            skeleton = { PlaylistsRowSkeleton() }
+                        ) {
+                            val playlists = playlistTarget
                             if (playlists != null) {
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -336,7 +332,7 @@ fun HomeScreen(
                                         }
                                     }
                                 }
-                            } else if (recommendPlaylistState?.isFailure == true && personalizedPlaylistState?.isFailure == true) {
+                            } else {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -350,8 +346,6 @@ fun HomeScreen(
                                         Text(text = "重试")
                                     }
                                 }
-                            } else {
-                                PlaylistsRowSkeleton()
                             }
                         }
                     }
@@ -361,14 +355,14 @@ fun HomeScreen(
                             title = stringResource(R.string.recommend_songs)
                         )
 
-                        AnimatedContent(
-                            targetState = dailyData,
-                            transitionSpec = {
-                                fadeIn(animationSpec = tween(DURATION_ENTER)) togetherWith fadeOut(animationSpec = tween(DURATION_EXIT_SHORT))
-                            },
-                            contentKey = { data -> data?.data?.dailySongs?.map { it.id } },
-                            label = "daily_songs_crossfade"
-                        ) { data ->
+                        val isDailyLoading = dailyData == null && recommendSongsState?.isFailure != true
+
+                        SkeletonBlurInBox(
+                            isLoading = isDailyLoading,
+                            modifier = Modifier.fillMaxWidth(),
+                            skeleton = { DailySongsGridSkeleton() }
+                        ) {
+                            val data = dailyData
                             if (data != null) {
                                 val songs = data.data.dailySongs
                                 LazyHorizontalGrid(
@@ -411,7 +405,7 @@ fun HomeScreen(
                                         )
                                     }
                                 }
-                            } else if (recommendSongsState?.isFailure == true) {
+                            } else {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -422,8 +416,6 @@ fun HomeScreen(
                                         Text(text = "重试")
                                     }
                                 }
-                            } else {
-                                DailySongsGridSkeleton()
                             }
                         }
                     }
