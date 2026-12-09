@@ -362,4 +362,119 @@ class NcmapiPipelineTest {
         assertEquals(50, favResp.data.trackCount)
         assertTrue(favResp.ids.isEmpty())
     }
+
+    @Test
+    fun testNcmPicUrlDerivation() {
+        assertEquals(
+            "https://p1.music.126.net/DHFeOZ7tjcDSY-oapbCcxg==/109951171072769603.jpg",
+            CryptoUtils.ncmPicUrl(109951171072769603L)
+        )
+        assertEquals(
+            "https://p1.music.126.net/Po0tJTtv4aBaYozWlnojHg==/18546562139313276.jpg",
+            CryptoUtils.ncmPicUrl(18546562139313276L)
+        )
+        assertEquals(
+            "https://p1.music.126.net/8D2Pd7EuvGboMyE2xWc47A==/109951172453712025.jpg",
+            CryptoUtils.ncmPicUrl(109951172453712025L)
+        )
+        assertNull(CryptoUtils.ncmPicUrl(0L))
+        assertNull(CryptoUtils.ncmPicUrl(-1L))
+    }
+
+    @Test
+    fun testWebSearchSuggestPicResolution() {
+        val rawJson = """
+            {
+                "code": 200,
+                "result": {
+                    "songs": [
+                        {
+                            "id": 1,
+                            "name": "SongWithPicId",
+                            "artists": [{"id": 10, "name": "ArtistA"}],
+                            "album": {"id": 21349, "name": "AlbumByPicId", "picId": 109951172453712025}
+                        },
+                        {
+                            "id": 2,
+                            "name": "SongWithPicUrlAndPicId",
+                            "album": {
+                                "id": 2,
+                                "name": "AlbumWithExplicitUrl",
+                                "picUrl": "https://p2.music.126.net/explicit.jpg",
+                                "pic": 18546562139313276,
+                                "picId": 109951172453712025
+                            }
+                        },
+                        {
+                            "id": 3,
+                            "name": "SongWithPicFallback",
+                            "album": {"id": 3, "name": "AlbumByPic", "pic": 18546562139313276}
+                        },
+                        {
+                            "id": 4,
+                            "name": "SongWithoutPic",
+                            "album": {"id": 4, "name": "AlbumEmpty"}
+                        }
+                    ],
+                    "albums": [
+                        {
+                            "id": 21349,
+                            "name": "SuggestAlbumByPicId",
+                            "artist": {"id": 7219, "name": "蔡依林"},
+                            "picId": 109951172453712025
+                        },
+                        {
+                            "id": 21350,
+                            "name": "SuggestAlbumByPicUrl",
+                            "picUrl": "https://p2.music.126.net/album-explicit.jpg",
+                            "picId": 109951172453712025
+                        },
+                        {
+                            "id": 21351,
+                            "name": "SuggestAlbumByPic",
+                            "pic": 18546562139313276
+                        },
+                        {
+                            "id": 21352,
+                            "name": "SuggestAlbumEmpty"
+                        }
+                    ]
+                }
+            }
+        """.trimIndent()
+
+        val response = json.decodeFromString(
+            com.rcmiku.ncmapi.model.WebSearchSuggestResponse.serializer(),
+            rawJson
+        )
+        val songs = response.result!!.songs
+        assertEquals(
+            "https://p1.music.126.net/8D2Pd7EuvGboMyE2xWc47A==/109951172453712025.jpg",
+            songs[0].album?.resolvedPicUrl
+        )
+        assertEquals(
+            "https://p2.music.126.net/explicit.jpg",
+            songs[1].album?.resolvedPicUrl
+        )
+        assertEquals(
+            "https://p1.music.126.net/Po0tJTtv4aBaYozWlnojHg==/18546562139313276.jpg",
+            songs[2].album?.resolvedPicUrl
+        )
+        assertNull(songs[3].album?.resolvedPicUrl)
+
+        val albums = response.result!!.albums
+        assertEquals(
+            "https://p1.music.126.net/8D2Pd7EuvGboMyE2xWc47A==/109951172453712025.jpg",
+            albums[0].resolvedPicUrl
+        )
+        assertEquals(
+            "https://p2.music.126.net/album-explicit.jpg",
+            albums[1].resolvedPicUrl
+        )
+        assertEquals(
+            "https://p1.music.126.net/Po0tJTtv4aBaYozWlnojHg==/18546562139313276.jpg",
+            albums[2].resolvedPicUrl
+        )
+        assertNull(albums[3].resolvedPicUrl)
+    }
 }

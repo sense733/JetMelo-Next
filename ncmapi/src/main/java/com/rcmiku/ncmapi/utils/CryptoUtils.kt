@@ -17,8 +17,28 @@ object CryptoUtils {
     private const val LINUXAPI_KEY = "rFgB&h#%2?^eDg:Q"
     private const val EAPI_KEY = "e82ckenh8dichen8"
     private const val PUBLIC_KEY_PEM = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ37BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvaklV8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB"
+    private const val PIC_ID_KEY = "3go8&\$8*3*3h0k(2)2"
     private const val BASE62 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     private val secureRandom = SecureRandom()
+
+    /**
+     * Derives the NetEase Cloud Music CDN image URL from a numeric [picId].
+     *
+     * @param picId Numeric image resource identifier from API responses.
+     * @return Full HTTPS image URL, or `null` when [picId] is non-positive.
+     */
+    fun ncmPicUrl(picId: Long): String? {
+        if (picId <= 0L) return null
+        val idStr = picId.toString()
+        val keyBytes = PIC_ID_KEY.toByteArray(Charsets.US_ASCII)
+        val idBytes = idStr.toByteArray(Charsets.US_ASCII)
+        for (i in idBytes.indices) {
+            idBytes[i] = (idBytes[i].toInt() xor keyBytes[i % keyBytes.size].toInt()).toByte()
+        }
+        val md5Bytes = MessageDigest.getInstance("MD5").digest(idBytes)
+        val encoded = Base64.getUrlEncoder().encodeToString(md5Bytes)
+        return "https://p1.music.126.net/$encoded/$idStr.jpg"
+    }
 
     fun weapi(text: String): Map<String, String> {
         val secretKey = createSecretKey(16)

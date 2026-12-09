@@ -1,6 +1,7 @@
 package com.rcmiku.ncmapi.model
 
 
+import com.rcmiku.ncmapi.utils.CryptoUtils
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -75,7 +76,12 @@ data class Artist(
     val img1v1Url: String? = null,
     val img1v1: Long = 0,
     val trans: String? = null
-)
+) {
+    val resolvedPicUrl: String?
+        get() = picUrl?.takeIf { it.isNotBlank() }
+            ?: CryptoUtils.ncmPicUrl(picId)
+            ?: img1v1Url?.takeIf { it.isNotBlank() }
+}
 
 @Serializable
 data class SearchArtist(
@@ -112,8 +118,13 @@ data class SongAlbum(
     val id: Long = 0,
     val name: String = "",
     val picUrl: String = "",
-    val pic: Long = 0
-)
+    val pic: Long = 0,
+    val picId: Long = 0
+) {
+    val resolvedPicUrl: String?
+        get() = picUrl.takeIf { it.isNotBlank() }
+            ?: CryptoUtils.ncmPicUrl(picId.takeIf { it > 0L } ?: pic)
+}
 
 @Serializable
 data class SubAlbum(
@@ -843,9 +854,15 @@ data class SuggestSong(
 data class SuggestAlbum(
     val id: Long,
     val name: String,
-    val artist: Artist? = null
+    val artist: Artist? = null,
+    val picUrl: String? = null,
+    val pic: Long = 0,
+    val picId: Long = 0
 ) {
     val artistName: String get() = artist?.name ?: ""
     val artistNameOrNull: String? get() = artist?.name
+    val resolvedPicUrl: String?
+        get() = picUrl?.takeIf { it.isNotBlank() }
+            ?: CryptoUtils.ncmPicUrl(picId.takeIf { it > 0L } ?: pic)
 }
 
