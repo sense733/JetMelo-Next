@@ -54,9 +54,14 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -103,6 +108,7 @@ import com.rcmiku.music.ui.icons.PlayPause
 import com.rcmiku.music.ui.icons.SkipNext
 import com.rcmiku.music.ui.icons.UserRound
 import com.rcmiku.music.ui.navigation.Screen
+import com.rcmiku.music.ui.theme.LocalThemeTransitionController
 import com.rcmiku.music.ui.theme.ThemeMode
 import com.rcmiku.music.update.AppUpdateManager
 import com.rcmiku.music.update.UpdateState
@@ -125,6 +131,8 @@ fun SettingsScreen(
     val updateState by AppUpdateManager.state.collectAsStateWithLifecycle()
 
     var themeMode by rememberEnumPreference(themeModeKey, defaultValue = ThemeMode.SYSTEM)
+    val themeTransitionController = LocalThemeTransitionController.current
+    val displayedThemeMode = themeTransitionController?.currentThemeMode ?: themeMode
     var dynamicColor by rememberPreference(dynamicColorKey, true)
     var showThemeDialog by remember { mutableStateOf(false) }
 
@@ -198,7 +206,7 @@ fun SettingsScreen(
         add(
             SettingItemData(
                 title = stringResource(R.string.theme_mode),
-                subtitle = when (themeMode) {
+                subtitle = when (displayedThemeMode) {
                     ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
                     ThemeMode.LIGHT -> stringResource(R.string.theme_light)
                     ThemeMode.DARK -> stringResource(R.string.theme_dark)
@@ -497,10 +505,14 @@ fun SettingsScreen(
 
     if (showThemeDialog) {
         ThemeSelectionDialog(
-            currentMode = themeMode,
-            onModeSelect = {
-                themeMode = it
+            currentMode = displayedThemeMode,
+            onModeSelect = { selectedMode, originOnScreen ->
                 showThemeDialog = false
+                if (themeTransitionController != null) {
+                    themeTransitionController.requestThemeChange(selectedMode, originOnScreen)
+                } else {
+                    themeMode = selectedMode
+                }
             },
             onDismissRequest = { showThemeDialog = false }
         )
@@ -585,7 +597,7 @@ fun SettingsScreen(
 @Composable
 fun ThemeSelectionDialog(
     currentMode: ThemeMode,
-    onModeSelect: (ThemeMode) -> Unit,
+    onModeSelect: (ThemeMode, Offset?) -> Unit,
     onDismissRequest: () -> Unit
 ) {
     val modes = listOf(
@@ -601,12 +613,43 @@ fun ThemeSelectionDialog(
             Column(modifier = Modifier.selectableGroup()) {
                 modes.forEach { (mode, label) ->
                     val selected = currentMode == mode
+                    var rowCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                    var lastLocalTapOffset by remember { mutableStateOf<Offset?>(null) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onGloballyPositioned { rowCoordinates = it }
+                            .pointerInput(mode) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull() ?: continue
+                                        if (change.pressed) {
+                                            lastLocalTapOffset = change.position
+                                        } else if (change.previousPressed && !change.pressed) {
+                                            val pos = change.position
+                                            val inBounds = pos.x in 0f..size.width.toFloat() &&
+                                                pos.y in 0f..size.height.toFloat()
+                                            lastLocalTapOffset = if (inBounds) pos else null
+                                        }
+                                    }
+                                }
+                            }
                             .selectable(
                                 selected = selected,
-                                onClick = { onModeSelect(mode) },
+                                onClick = {
+                                    val coords = rowCoordinates?.takeIf { it.isAttached }
+                                    val tapOffset = lastLocalTapOffset
+                                    lastLocalTapOffset = null
+                                    val screenOrigin = coords?.let {
+                                        val localOrigin = tapOffset ?: Offset(
+                                            it.size.width / 2f,
+                                            it.size.height / 2f
+                                        )
+                                        it.localToScreen(localOrigin)
+                                    }
+                                    onModeSelect(mode, screenOrigin)
+                                },
                                 role = Role.RadioButton
                             )
                             .padding(vertical = 12.dp),

@@ -26,9 +26,11 @@ import com.rcmiku.music.ui.components.UpdateDialog
 import com.rcmiku.music.ui.screen.MainScreen
 import com.rcmiku.music.ui.theme.JetMeloTheme
 import com.rcmiku.music.ui.theme.ThemeMode
+import com.rcmiku.music.ui.theme.ThemeTransitionHost
 import com.rcmiku.music.update.AppUpdateManager
 import com.rcmiku.music.utils.rememberEnumPreference
 import com.rcmiku.music.utils.rememberPreference
+import com.rcmiku.music.utils.setPreference
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
 
@@ -80,21 +82,28 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            JetMeloTheme(
-                themeMode = themeMode,
-                dynamicColor = dynamicColor
-            ) {
-                CompositionLocalProvider(
-                    LocalPlayerController provides playerController,
-                    LocalPlayerState provides playerState
+            ThemeTransitionHost(
+                persistedThemeMode = themeMode,
+                onPersistThemeMode = { selectedMode ->
+                    applicationContext.setPreference(themeModeKey, selectedMode.name)
+                }
+            ) { effectiveThemeMode ->
+                JetMeloTheme(
+                    themeMode = effectiveThemeMode,
+                    dynamicColor = dynamicColor
                 ) {
-                    MainScreen()
-                    UpdateDialog(
-                        state = updateState,
-                        onStartDownload = AppUpdateManager::startDownload,
-                        onInstallNow = AppUpdateManager::installPendingApk,
-                        onDismiss = AppUpdateManager::dismissDialog
-                    )
+                    CompositionLocalProvider(
+                        LocalPlayerController provides playerController,
+                        LocalPlayerState provides playerState
+                    ) {
+                        MainScreen()
+                        UpdateDialog(
+                            state = updateState,
+                            onStartDownload = AppUpdateManager::startDownload,
+                            onInstallNow = AppUpdateManager::installPendingApk,
+                            onDismiss = AppUpdateManager::dismissDialog
+                        )
+                    }
                 }
             }
         }
