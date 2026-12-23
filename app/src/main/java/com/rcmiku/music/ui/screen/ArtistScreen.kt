@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,10 +15,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,7 +44,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -55,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
-import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
@@ -66,9 +61,14 @@ import com.rcmiku.music.R
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
 import com.rcmiku.music.ui.components.AlbumListItem
+import com.rcmiku.music.ui.components.FullScreenErrorState
+import com.rcmiku.music.ui.components.FullScreenLoadingState
+import com.rcmiku.music.ui.components.ListEmptyState
+import com.rcmiku.music.ui.components.ListLoadingIndicator
 import com.rcmiku.music.ui.components.NavigationTitle
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
+import com.rcmiku.music.ui.components.pagedListItems
 import com.rcmiku.music.ui.navigation.AlbumNav
 import com.rcmiku.music.ui.theme.JetMeloShapes
 import com.rcmiku.music.viewModel.ArtistScreenViewModel
@@ -84,7 +84,6 @@ fun ArtistScreen(
     val artistTopSongState by artistScreenViewModel.artistTopSong.collectAsStateWithLifecycle()
     val artistAlbumList = artistScreenViewModel.artistAlbumList.collectAsLazyPagingItems()
     val isLoading by artistScreenViewModel.isLoading.collectAsStateWithLifecycle()
-    val loadError by artistScreenViewModel.loadError.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val showArtistTitle by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
     var state by rememberSaveable { mutableIntStateOf(1) }
@@ -149,31 +148,13 @@ fun ArtistScreen(
 
         when {
             headInfo == null && topSong == null && isLoading -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = padding.calculateTopPadding()),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
+                FullScreenLoadingState(topPadding = padding.calculateTopPadding())
             }
             headInfo == null && topSong == null -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = padding.calculateTopPadding())
-                        .clickable(role = Role.Button) {
-                            artistScreenViewModel.retry()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.operation_failed),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                FullScreenErrorState(
+                    topPadding = padding.calculateTopPadding(),
+                    onRetry = { artistScreenViewModel.retry() }
+                )
             }
             else -> {
                 LazyColumn(
@@ -268,35 +249,13 @@ fun ArtistScreen(
                             val songs = artistTopSongState?.songs
                             when {
                                 songs == null -> {
-                                    item {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(32.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            CircularProgressIndicator()
-                                        }
-                                    }
+                                    item { ListLoadingIndicator() }
                                 }
                                 songs.isEmpty() -> {
-                                    item {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(32.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.no_brief),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
+                                    item { ListEmptyState() }
                                 }
                                 else -> {
-                                    itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+                                    itemsIndexed(songs, key = { index, song -> "${song.id}_$index" }) { index, song ->
                                         SongListItem(
                                             song = song,
                                             isPlaying = isPlaying,
@@ -327,85 +286,24 @@ fun ArtistScreen(
                         }
 
                         2 -> {
-                            val loadState = artistAlbumList.loadState
-                            when {
-                                loadState.refresh is LoadState.Loading && artistAlbumList.itemCount == 0 -> {
-                                    item {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(32.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            CircularProgressIndicator()
-                                        }
-                                    }
-                                }
-                                loadState.refresh is LoadState.Error && artistAlbumList.itemCount == 0 -> {
-                                    item {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(32.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Button(onClick = { artistAlbumList.retry() }) {
-                                                Text(text = stringResource(R.string.operation_failed))
-                                            }
-                                        }
-                                    }
-                                }
-                                loadState.refresh is LoadState.NotLoading && loadState.append.endOfPaginationReached && artistAlbumList.itemCount == 0 -> {
-                                    item {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(32.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.no_brief),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            pagedListItems(
+                                items = artistAlbumList,
+                                itemId = { it.id }
+                            ) { album ->
+                                AlbumListItem(
+                                    album = album,
+                                    modifier = Modifier
+                                        .clip(JetMeloShapes.small)
+                                        .clickable {
+                                            navController.navigate(
+                                                AlbumNav(
+                                                    albumId = album.id,
+                                                    coverImgUrl = album.picUrl,
+                                                    title = album.name
+                                                )
                                             )
                                         }
-                                    }
-                                }
-                                else -> {
-                                    items(
-                                        count = artistAlbumList.itemCount,
-                                        key = { index -> index }
-                                    ) { index ->
-                                        artistAlbumList[index]?.let {
-                                            AlbumListItem(
-                                                album = it,
-                                                modifier = Modifier
-                                                    .clip(JetMeloShapes.small)
-                                                    .clickable {
-                                                        navController.navigate(
-                                                            AlbumNav(
-                                                                albumId = it.id,
-                                                                coverImgUrl = it.picUrl,
-                                                                title = it.name
-                                                            )
-                                                        )
-                                                    }
-                                            )
-                                        }
-                                    }
-                                    if (loadState.append is LoadState.Loading) {
-                                        item {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(16.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                CircularProgressIndicator()
-                                            }
-                                        }
-                                    }
-                                }
+                                )
                             }
                         }
                     }

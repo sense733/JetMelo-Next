@@ -13,9 +13,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,12 +22,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CornerBasedShape
 import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -333,24 +330,6 @@ fun SkeletonShimmerContainer(
     }
 }
 
-@Composable
-fun SkeletonPlaceholder(
-    modifier: Modifier = Modifier,
-    shape: CornerBasedShape = JetMeloShapes.medium
-) {
-    val baseColor = SkeletonDefaults.baseColor()
-    SkeletonShimmerContainer(
-        modifier = modifier.clip(shape),
-        announceLoading = false
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(baseColor, shape = shape)
-        )
-    }
-}
-
 private val SkeletonListItemThumbnailShape: Shape by lazy {
     ContinuousRoundedRectangle(ThumbnailCornerRadius)
 }
@@ -469,84 +448,68 @@ fun ShimmerAsyncImage(
 }
 
 @Composable
-fun HeroBannerSkeleton(
-    modifier: Modifier = Modifier
+private fun SkeletonPlaceholderBox(
+    color: Color,
+    modifier: Modifier = Modifier,
+    shape: Shape = JetMeloShapes.extraSmall
 ) {
-    val cardSurface = MaterialTheme.colorScheme.surfaceContainerHigh
-    val baseColor = SkeletonDefaults.baseColor(surfaceBackground = cardSurface)
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(shape)
+            .background(color = color, shape = shape)
+    )
+}
+
+@Composable
+private fun SkeletonTrackRow(
+    rowIndex: Int,
+    baseColor: Color,
+    modifier: Modifier = Modifier,
+    textColumnPadding: Dp = 6.dp,
+    textSpacing: Dp = 4.dp,
+    titleHeight: Dp = 16.dp,
+    showSubtitle: Boolean = true,
+    showTrailingAction: Boolean = true,
+    trailingShape: Shape = CircleShape,
+    leading: @Composable RowScope.() -> Unit
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        leading()
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(132.dp)
-                .clip(JetMeloShapes.extraLarge)
-                .background(cardSurface)
-                .padding(12.dp)
+                .weight(1f)
+                .padding(horizontal = textColumnPadding),
+            verticalArrangement = Arrangement.spacedBy(textSpacing)
         ) {
-            SkeletonShimmerContainer(
-                modifier = Modifier.fillMaxSize()
+            SkeletonPlaceholderBox(
+                color = baseColor,
+                modifier = Modifier
+                    .fillMaxWidth(skeletonTitleWidthFraction(rowIndex))
+                    .height(titleHeight)
+            )
+            if (showSubtitle) {
+                SkeletonPlaceholderBox(
+                    color = baseColor,
+                    modifier = Modifier
+                        .fillMaxWidth(skeletonSubtitleWidthFraction(rowIndex))
+                        .height(12.dp)
+                )
+            }
+        }
+        if (showTrailingAction) {
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .aspectRatio(1f)
-                            .clip(JetMeloShapes.medium)
-                            .background(baseColor)
-                    )
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .width(64.dp)
-                                    .height(16.dp)
-                                    .clip(JetMeloShapes.full)
-                                    .background(baseColor)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(130.dp)
-                                    .height(18.dp)
-                                    .clip(JetMeloShapes.small)
-                                    .background(baseColor)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(180.dp)
-                                    .height(14.dp)
-                                    .clip(JetMeloShapes.small)
-                                    .background(baseColor)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(JetMeloShapes.full)
-                                    .background(baseColor)
-                            )
-                        }
-                    }
-                }
+                SkeletonPlaceholderBox(
+                    color = baseColor,
+                    modifier = Modifier.size(20.dp),
+                    shape = trailingShape
+                )
             }
         }
     }
@@ -564,31 +527,27 @@ fun PlaylistsRowSkeleton(
             userScrollEnabled = false
         ) {
             items(4) { index ->
-                Column(
-                    modifier = Modifier.width(160.dp)
-                ) {
-                    Box(
+                Column(modifier = Modifier.width(160.dp)) {
+                    SkeletonPlaceholderBox(
+                        color = baseColor,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(160.dp)
-                            .clip(JetMeloShapes.large)
-                            .background(baseColor)
+                            .height(160.dp),
+                        shape = JetMeloShapes.large
                     )
                     Spacer(Modifier.height(8.dp))
-                    Box(
+                    SkeletonPlaceholderBox(
+                        color = baseColor,
                         modifier = Modifier
                             .fillMaxWidth(skeletonTitleWidthFraction(index).coerceAtLeast(0.68f))
                             .height(16.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(baseColor)
                     )
                     Spacer(Modifier.height(4.dp))
-                    Box(
+                    SkeletonPlaceholderBox(
+                        color = baseColor,
                         modifier = Modifier
                             .fillMaxWidth(skeletonSubtitleWidthFraction(index))
                             .height(14.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(baseColor)
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -614,125 +573,23 @@ fun DailySongsGridSkeleton(
             userScrollEnabled = false
         ) {
             items(8) { index ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                SkeletonTrackRow(
+                    rowIndex = index,
+                    baseColor = baseColor,
                     modifier = Modifier
                         .width(340.dp)
                         .height(ListItemHeight)
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = 6.dp),
+                    trailingShape = JetMeloShapes.full
                 ) {
-                    Box(
+                    SkeletonPlaceholderBox(
+                        color = baseColor,
                         modifier = Modifier
                             .padding(6.dp)
-                            .size(ListThumbnailSize)
-                            .clip(SkeletonListItemThumbnailShape)
-                            .background(baseColor)
+                            .size(ListThumbnailSize),
+                        shape = SkeletonListItemThumbnailShape
                     )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(skeletonTitleWidthFraction(index))
-                                .height(16.dp)
-                                .clip(JetMeloShapes.extraSmall)
-                                .background(baseColor)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(skeletonSubtitleWidthFraction(index))
-                                .height(12.dp)
-                                .clip(JetMeloShapes.extraSmall)
-                                .background(baseColor)
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Box(
-                        modifier = Modifier.size(48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(JetMeloShapes.full)
-                                .background(baseColor)
-                        )
-                    }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun PlaylistDetailSkeleton(
-    modifier: Modifier = Modifier,
-    showCoverSkeleton: Boolean = true,
-    bottomContentPadding: Dp = 0.dp
-) {
-    val baseColor = SkeletonDefaults.baseColor()
-    SkeletonShimmerContainer(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomContentPadding),
-            userScrollEnabled = false
-        ) {
-            item(key = "skeleton_header") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (showCoverSkeleton) {
-                        DetailCoverSkeleton(shimmerEnabled = false)
-                    } else {
-                        Spacer(Modifier.size(220.dp))
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .width(180.dp)
-                            .height(24.dp)
-                            .clip(JetMeloShapes.small)
-                            .background(baseColor)
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .width(130.dp)
-                            .height(14.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(baseColor)
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .width(220.dp)
-                            .height(12.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(baseColor)
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-                }
-            }
-
-            item(key = "skeleton_play_bar") {
-                DetailPlayBarSkeleton(shimmerEnabled = false)
-            }
-
-            items(count = 8, key = { index -> "skeleton_track_$index" }) { index ->
-                PlaylistTrackItemSkeleton(rowIndex = index, shimmerEnabled = false)
             }
         }
     }
@@ -798,27 +655,24 @@ fun DetailPlayBarSkeleton(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(baseColor, shape = CircleShape)
+                SkeletonPlaceholderBox(
+                    color = baseColor,
+                    modifier = Modifier.size(44.dp),
+                    shape = CircleShape
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Box(
+                    SkeletonPlaceholderBox(
+                        color = baseColor,
                         modifier = Modifier
                             .width(72.dp)
                             .height(16.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(baseColor, shape = JetMeloShapes.extraSmall)
                     )
-                    Box(
+                    SkeletonPlaceholderBox(
+                        color = baseColor,
                         modifier = Modifier
                             .width(48.dp)
                             .height(12.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(baseColor, shape = JetMeloShapes.extraSmall)
                     )
                 }
             }
@@ -828,11 +682,10 @@ fun DetailPlayBarSkeleton(
                     .size(48.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(baseColor, shape = CircleShape)
+                SkeletonPlaceholderBox(
+                    color = baseColor,
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape
                 )
             }
         }
@@ -855,70 +708,35 @@ fun PlaylistTrackItemSkeleton(
         enabled = shimmerEnabled,
         announceLoading = false
     ) {
-        Row(
+        SkeletonTrackRow(
+            rowIndex = rowIndex,
+            baseColor = baseColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 2.dp)
                 .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            textColumnPadding = 0.dp,
+            textSpacing = 5.dp,
+            titleHeight = 15.dp
         ) {
             Box(
                 modifier = Modifier.width(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
+                SkeletonPlaceholderBox(
+                    color = baseColor,
                     modifier = Modifier
                         .width(14.dp)
                         .height(12.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
                 )
             }
-
             Spacer(Modifier.width(6.dp))
-
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(AdaptiveArtworkShape)
-                    .background(baseColor, shape = AdaptiveArtworkShape)
+            SkeletonPlaceholderBox(
+                color = baseColor,
+                modifier = Modifier.size(44.dp),
+                shape = AdaptiveArtworkShape
             )
-
             Spacer(Modifier.width(12.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(skeletonTitleWidthFraction(rowIndex))
-                        .height(15.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(skeletonSubtitleWidthFraction(rowIndex))
-                        .height(12.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            Box(
-                modifier = Modifier.size(48.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(baseColor, shape = CircleShape)
-                )
-            }
         }
     }
 }
@@ -939,12 +757,13 @@ fun AlbumTrackItemSkeleton(
         enabled = shimmerEnabled,
         announceLoading = false
     ) {
-        Row(
+        SkeletonTrackRow(
+            rowIndex = rowIndex,
+            baseColor = baseColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(ListItemHeight)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 6.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -952,48 +771,11 @@ fun AlbumTrackItemSkeleton(
                     .size(ListThumbnailSize),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
+                SkeletonPlaceholderBox(
+                    color = baseColor,
                     modifier = Modifier
                         .width(16.dp)
                         .height(14.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(skeletonTitleWidthFraction(rowIndex))
-                        .height(16.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(skeletonSubtitleWidthFraction(rowIndex))
-                        .height(12.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            Box(
-                modifier = Modifier.size(48.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(baseColor, shape = CircleShape)
                 )
             }
         }
@@ -1018,75 +800,23 @@ fun SearchListItemSkeleton(
         enabled = shimmerEnabled,
         announceLoading = false
     ) {
-        Row(
+        SkeletonTrackRow(
+            rowIndex = rowIndex,
+            baseColor = baseColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(ListItemHeight)
                 .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            showSubtitle = showSubtitle,
+            showTrailingAction = showTrailingAction
         ) {
-            Box(
+            SkeletonPlaceholderBox(
+                color = baseColor,
                 modifier = Modifier
                     .padding(6.dp)
-                    .size(ListThumbnailSize)
-                    .clip(thumbnailShape)
-                    .background(baseColor, shape = thumbnailShape)
+                    .size(ListThumbnailSize),
+                shape = thumbnailShape
             )
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(skeletonTitleWidthFraction(rowIndex))
-                        .height(16.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-                if (showSubtitle) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(skeletonSubtitleWidthFraction(rowIndex))
-                            .height(12.dp)
-                            .clip(JetMeloShapes.extraSmall)
-                            .background(baseColor, shape = JetMeloShapes.extraSmall)
-                    )
-                }
-            }
-
-            if (showTrailingAction) {
-                Spacer(Modifier.width(4.dp))
-                Box(
-                    modifier = Modifier.size(48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(baseColor, shape = CircleShape)
-                    )
-                }
-            }
         }
     }
-}
-
-@Composable
-fun DetailTrackItemSkeleton(
-    modifier: Modifier = Modifier,
-    rowIndex: Int = 0,
-    shimmerEnabled: Boolean = true
-) {
-    SearchListItemSkeleton(
-        modifier = modifier,
-        rowIndex = rowIndex,
-        thumbnailShape = SkeletonListItemThumbnailShape,
-        showSubtitle = true,
-        showTrailingAction = true,
-        shimmerEnabled = shimmerEnabled
-    )
 }

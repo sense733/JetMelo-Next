@@ -13,9 +13,7 @@ import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +25,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed as lazyRowItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -43,55 +41,45 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import com.rcmiku.music.ui.design.PaletteExtractor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.ListItemHeight
 import com.rcmiku.music.constants.NAV_TRANSITION_DURATION
-import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
 import com.rcmiku.music.ui.components.ExpandingSearchTrigger
+import com.rcmiku.music.ui.components.PlaylistCoverCard
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.design.DailySongsGridSkeleton
 import com.rcmiku.music.ui.design.PlaylistsRowSkeleton
 import com.rcmiku.music.ui.design.SectionHeader
-import com.rcmiku.music.ui.design.ShimmerAsyncImage
 import com.rcmiku.music.ui.design.SkeletonBlurInBox
 import com.rcmiku.music.ui.navigation.ExpandingSearchEasing
-import com.rcmiku.music.ui.navigation.JetMeloBoundsTransform
-import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.SEARCH_SPRING_DAMPING
 import com.rcmiku.music.ui.navigation.SEARCH_SPRING_STIFFNESS
 import com.rcmiku.music.ui.navigation.SHARED_SEARCH_BAR_KEY
@@ -101,7 +89,6 @@ import com.rcmiku.music.ui.navigation.SearchNav
 import com.rcmiku.music.ui.theme.JetMeloShapes
 import com.rcmiku.music.utils.ImagePreloadUtil
 import com.rcmiku.music.utils.formatPlayCount
-import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.music.viewModel.HomeScreenViewModel
 import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.delay
@@ -123,7 +110,6 @@ fun HomeScreen(
     val gridState = rememberLazyGridState()
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
-    val ncmCookie by rememberPreference(ncmCookieKey, "")
     val isPlaying = playerState?.isPlaying == true
     val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
@@ -161,7 +147,6 @@ fun HomeScreen(
         }
     }
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val state = rememberPullToRefreshState()
     val isRefreshing by homeScreenViewModel.isRefreshing.collectAsStateWithLifecycle()
     val songIds by remember(context) {
@@ -338,90 +323,30 @@ fun HomeScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(playlists, key = { it.id }) { playlist ->
-                                        Column(
-                                            modifier = Modifier
-                                                .width(160.dp)
-                                                .clip(JetMeloShapes.medium)
-                                                .clickable(role = Role.Button) {
-                                                    coroutineScope.launch {
-                                                        PaletteExtractor.preload(
-                                                            context = context,
-                                                            artworkUri = playlist.cover,
-                                                            songId = playlist.id.toString(),
-                                                            fallbackDominant = fallbackDominant,
-                                                            fallbackAccent = fallbackAccent
-                                                        )
-                                                    }
-                                                    navController.navigate(
-                                                        PlaylistNav(
-                                                            playlistId = playlist.id,
-                                                            limit = playlist.trackCount.takeIf { it > 0 } ?: 999,
-                                                            coverImgUrl = playlist.cover,
-                                                            title = playlist.name,
-                                                            enableSharedTransition = true
-                                                        )
-                                                    )
-                                                }
-                                        ) {
-                                            val context = LocalContext.current
-                                            val coverKey = remember(playlist.id) { "cover_${playlist.id}" }
-                                            val imageRequest = remember(context, playlist.cover, coverKey) {
-                                                ImageRequest.Builder(context)
-                                                    .data(playlist.cover.takeIf { it.isNotEmpty() })
-                                                    .size(ImagePreloadUtil.CoverRequestSizePx)
-                                                    .crossfade(false)
-                                                    .memoryCacheKey(coverKey)
-                                                    .placeholderMemoryCacheKey(coverKey)
-                                                    .build()
-                                            }
-                                            ShimmerAsyncImage(
-                                                model = imageRequest,
-                                                contentDescription = playlist.name,
-                                                shape = JetMeloShapes.large,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(160.dp),
-                                                imageModifier = Modifier
-                                                    .sharedElement(
-                                                        sharedTransitionScope.rememberSharedContentState(
-                                                            key = coverKey
-                                                        ),
-                                                        animatedVisibilityScope = animatedContentScope,
-                                                        boundsTransform = JetMeloBoundsTransform,
-                                                        placeholderSize = SharedTransitionScope.PlaceholderSize.ContentSize,
-                                                        clipInOverlayDuringTransition = OverlayClip(playlistOverlayShape)
-                                                    )
-                                            )
-
-                                            Spacer(Modifier.height(8.dp))
-
-                                            Text(
-                                                text = playlist.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-
-                                            val countText = if (playlist.playCount > 0) {
-                                                formatPlayCount(playlist.playCount)
-                                            } else if (playlist.trackCount > 0) {
-                                                stringResource(R.string.song_size, playlist.trackCount)
-                                            } else {
-                                                ""
-                                            }
-                                            Text(
-                                                modifier = Modifier.padding(bottom = 8.dp),
-                                                text = countText,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                    lazyRowItemsIndexed(playlists, key = { index, playlist -> "${playlist.id}_$index" }) { _, playlist ->
+                                        val countText = if (playlist.playCount > 0) {
+                                            formatPlayCount(playlist.playCount)
+                                        } else if (playlist.trackCount > 0) {
+                                            stringResource(R.string.song_size, playlist.trackCount)
+                                        } else {
+                                            ""
                                         }
+                                        PlaylistCoverCard(
+                                            playlistId = playlist.id,
+                                            title = playlist.name,
+                                            coverUrl = playlist.cover,
+                                            trackCount = playlist.trackCount,
+                                            subtitle = countText,
+                                            navController = navController,
+                                            sharedTransitionScope = sharedTransitionScope,
+                                            animatedContentScope = animatedContentScope,
+                                            imageShape = JetMeloShapes.large,
+                                            overlayShape = playlistOverlayShape,
+                                            modifier = Modifier.width(160.dp),
+                                            imageModifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(160.dp)
+                                        )
                                     }
                                 }
                             } else {
@@ -469,7 +394,7 @@ fun HomeScreen(
                                         snapPosition = SnapPosition.Start
                                     )
                                 ) {
-                                    itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+                                    itemsIndexed(songs, key = { index, song -> "${song.id}_$index" }) { index, song ->
                                         SongListItem(
                                             isPlaying = isPlaying,
                                             isActive = currentMediaId == song.id,
