@@ -78,12 +78,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -288,67 +290,67 @@ fun PlayerTransform(
         val outlineVariantColor = MaterialTheme.colorScheme.outlineVariant
         val scrimColor = MaterialTheme.colorScheme.scrim
 
-        if (!isFull) {
-            if (isCollapsed) {
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            val dockedPx = with(density) { dockedBottomPaddingProvider().toPx() }
-                            val rect = miniRectFor(dockedPx)
-                            IntOffset(rect.left.roundToInt(), rect.top.roundToInt())
+        if (!isFull && showMiniLayer) {
+            val miniShadowShape = remember(deviceCornerRadius, transitionProgressProvider) {
+                object : Shape {
+                    override fun createOutline(
+                        size: Size,
+                        layoutDirection: LayoutDirection,
+                        density: Density
+                    ): Outline {
+                        val p = transitionProgressProvider()
+                        val cornerRadiusPx = with(density) {
+                            androidx.compose.ui.unit.lerp(16.dp, deviceCornerRadius, p)
+                                .coerceIn(0.dp, 36.dp)
+                                .toPx()
                         }
-                        .size(
-                            width = with(density) { miniWidthPx.toDp() },
-                            height = MiniPlayerHeight
+                        return Outline.Rounded(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width,
+                                bottom = size.height,
+                                cornerRadius = CornerRadius(cornerRadiusPx)
+                            )
                         )
-                        .shadow(
-                            elevation = 6.dp,
-                            shape = JetMeloShapes.medium,
-                            clip = false,
-                            ambientColor = scrimColor.copy(alpha = 0.35f),
-                            spotColor = scrimColor.copy(alpha = 0.45f)
-                        )
-                        .background(
-                            color = surfaceContainerHighColor,
-                            shape = JetMeloShapes.medium
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = outlineVariantColor.copy(alpha = 0.5f),
-                            shape = JetMeloShapes.medium
-                        )
-                )
-            } else if (showMiniLayer) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
-                            val p = transitionProgressProvider()
-                            val borderAlpha = ((0.32f - p) / 0.32f).coerceIn(0f, 1f)
-                            if (borderAlpha > 0f) {
-                                val dockedPx = dockedBottomPaddingProvider().toPx()
-                                val rect = containerRectFor(p, dockedPx)
-                                val cornerRadiusPx = androidx.compose.ui.unit.lerp(16.dp, deviceCornerRadius, p)
-                                    .coerceIn(0.dp, 36.dp)
-                                    .toPx()
-                                val cornerRadius = CornerRadius(cornerRadiusPx)
-                                drawRoundRect(
-                                    color = surfaceContainerHighColor.copy(alpha = borderAlpha),
-                                    topLeft = rect.topLeft,
-                                    size = rect.size,
-                                    cornerRadius = cornerRadius
-                                )
-                                drawRoundRect(
-                                    color = outlineVariantColor.copy(alpha = 0.5f * borderAlpha),
-                                    topLeft = rect.topLeft,
-                                    size = rect.size,
-                                    cornerRadius = cornerRadius,
-                                    style = Stroke(width = 1.dp.toPx())
-                                )
-                            }
-                        }
-                )
+                    }
+                }
             }
+
+            Box(
+                modifier = Modifier
+                    .offset {
+                        val p = transitionProgressProvider()
+                        val dockedPx = with(density) { dockedBottomPaddingProvider().toPx() }
+                        val rect = containerRectFor(p, dockedPx)
+                        IntOffset(rect.left.roundToInt(), rect.top.roundToInt())
+                    }
+                    .layout { measurable, _ ->
+                        val p = transitionProgressProvider()
+                        val dockedPx = dockedBottomPaddingProvider().toPx()
+                        val rect = containerRectFor(p, dockedPx)
+                        val w = rect.width.roundToInt().coerceAtLeast(0)
+                        val h = rect.height.roundToInt().coerceAtLeast(0)
+                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                        layout(w, h) {
+                            placeable.place(0, 0)
+                        }
+                    }
+                    .graphicsLayer {
+                        val p = transitionProgressProvider()
+                        val borderAlpha = ((0.32f - p) / 0.32f).coerceIn(0f, 1f)
+                        alpha = borderAlpha
+                        shape = miniShadowShape
+                        clip = false
+                        shadowElevation = 6.dp.toPx()
+                        ambientShadowColor = scrimColor.copy(alpha = 0.35f)
+                        spotShadowColor = scrimColor.copy(alpha = 0.45f)
+                    }
+                    .background(
+                        color = surfaceContainerHighColor,
+                        shape = miniShadowShape
+                    )
+            )
         }
 
         val clipShape = remember(
