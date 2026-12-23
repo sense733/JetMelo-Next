@@ -18,11 +18,12 @@ import io.ktor.http.ContentType
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.intOrNull
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
@@ -202,9 +203,22 @@ object HttpManager {
             currentCookies["MUSIC_A"] = "guest_${randomHex(24)}"
         }
 
-        CookieProvider.update { persistent ->
-            listOf("_ntes_nuid", "_ntes_nnid", "WNMCID", "NMCID", "NMTID", "MUSIC_A", "WEVNSM", "__remember_me", "ntes_kaola_ad").forEach { k ->
-                currentCookies[k]?.let { persistent.putIfAbsent(k, it) }
+        val persistentKeys = listOf("_ntes_nuid", "_ntes_nnid", "WNMCID", "NMCID", "NMTID", "MUSIC_A", "WEVNSM", "__remember_me", "ntes_kaola_ad")
+        val cookieSnapshot = CookieProvider.get()
+        val missingEntries = buildList {
+            for (k in persistentKeys) {
+                val value = currentCookies[k] ?: continue
+                if (k == "MUSIC_A" && value.startsWith("guest_")) continue
+                if (!cookieSnapshot.containsKey(k)) {
+                    add(k to value)
+                }
+            }
+        }
+        if (missingEntries.isNotEmpty()) {
+            CookieProvider.update { persistent ->
+                for ((k, v) in missingEntries) {
+                    persistent.putIfAbsent(k, v)
+                }
             }
         }
         
@@ -368,7 +382,13 @@ object HttpManager {
         }
 
         val contentEncoding = response.headers["Content-Encoding"]
-        val rawBytes = runCatching { response.readRawBytes() }.getOrNull()
+        val rawBytes = try {
+            response.readRawBytes()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
         if (rawBytes != null && debugEnabled) {
             Log.d(TAG_RESP, "rawByteLen=${rawBytes.size} contentEncoding=$contentEncoding")
         }
@@ -403,27 +423,227 @@ object HttpManager {
     }
 
     internal fun checkApiResponseCode(body: String, endpoint: String = "<unknown>") {
-        val trimmed = body.trimStart()
-        if (!trimmed.startsWith("{")) return
-        val element = runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonObject ?: return
-        val codeElement = element["code"] as? JsonPrimitive ?: return
-        val code = codeElement.intOrNull ?: return
+        val scanner = LightweightJsonScanner(body)
+        scanner.skipWhitespace()
+        if (scanner.peek() != '{') return
+        scanner.consume()
+
+        var topCode: Int? = null
+        var topMessageRaw: String? = null
+        var topMsgRaw: String? = null
+        var nestedErrorKeyRaw: String? = null
+        var nestedErrorCode: Int? = null
+
+        while (true) {
+            scanner.skipWhitespace()
+            val c = scanner.peek()
+            if (c == '}') break
+            if (c == ',') {
+                scanner.consume()
+                continue
+            }
+            val keyBounds = scanner.readStringBounds() ?: return
+            scanner.skipWhitespace()
+            if (scanner.peek() != ':') return
+            scanner.consume()
+            scanner.skipWhitespace()
+
+            when {
+                scanner.matchesRawKey(keyBounds.first, keyBounds.second, "code") -> {
+                    val parsed = scanner.readIntOrNull()
+                    if (parsed != null) {
+                        topCode = parsed
+                    } else if (!scanner.skipValue()) {
+                        return
+                    }
+                }
+                scanner.matchesRawKey(keyBounds.first, keyBounds.second, "message") -> {
+                    val valBounds = scanner.readStringBounds()
+                    if (valBounds != null) {
+                        topMessageRaw = body.substring(valBounds.first, valBounds.second)
+                    } else if (!scanner.skipValue()) {
+                        return
+                    }
+                }
+                scanner.matchesRawKey(keyBounds.first, keyBounds.second, "msg") -> {
+                    val valBounds = scanner.readStringBounds()
+                    if (valBounds != null) {
+                        topMsgRaw = body.substring(valBounds.first, valBounds.second)
+                    } else if (!scanner.skipValue()) {
+                        return
+                    }
+                }
+                scanner.peek() == '{' -> {
+                    val childCode = scanner.readChildObjectErrorCode()
+                    if (childCode != null && childCode !in 200..299 && nestedErrorCode == null) {
+                        nestedErrorCode = childCode
+                        nestedErrorKeyRaw = body.substring(keyBounds.first, keyBounds.second)
+                    }
+                }
+                else -> {
+                    if (!scanner.skipValue()) return
+                }
+            }
+        }
+
+        val code = topCode ?: return
         if (code !in 200..299) {
-            val message = (element["message"] as? JsonPrimitive)?.content
-                ?: (element["msg"] as? JsonPrimitive)?.content
+            val message = decodeJsonStringOrNull(topMessageRaw)
+                ?: decodeJsonStringOrNull(topMsgRaw)
                 ?: "NCM API error code: $code"
             throw NcmApiException(code = code, message = message, endpoint = endpoint)
         }
 
-        for ((key, child) in element) {
-            if (key == "code") continue
-            if (child is JsonObject) {
-                val nestedCode = (child["code"] as? JsonPrimitive)?.intOrNull
-                if (nestedCode != null && nestedCode !in 200..299) {
-                    val message = "batch[$key] error code: $nestedCode"
-                    throw NcmApiException(code = nestedCode, message = message, endpoint = endpoint)
+        if (nestedErrorCode != null && nestedErrorKeyRaw != null) {
+            val key = decodeJsonStringOrNull(nestedErrorKeyRaw) ?: nestedErrorKeyRaw.trim('"')
+            throw NcmApiException(
+                code = nestedErrorCode,
+                message = "batch[$key] error code: $nestedErrorCode",
+                endpoint = endpoint
+            )
+        }
+    }
+
+    private fun decodeJsonStringOrNull(raw: String?): String? {
+        if (raw == null) return null
+        return runCatching { json.decodeFromString(String.serializer(), raw) }.getOrNull()
+    }
+
+    private class LightweightJsonScanner(private val s: String) {
+        private var pos = 0
+        private val len = s.length
+
+        fun skipWhitespace() {
+            while (pos < len) {
+                when (s[pos]) {
+                    ' ', '\t', '\r', '\n' -> pos++
+                    else -> return
                 }
             }
+        }
+
+        fun peek(): Char = if (pos < len) s[pos] else '\u0000'
+
+        fun consume(): Char = s[pos++]
+
+        fun readStringBounds(): Pair<Int, Int>? {
+            skipWhitespace()
+            if (pos >= len || s[pos] != '"') return null
+            val start = pos
+            pos++
+            while (pos < len) {
+                val c = s[pos++]
+                if (c == '\\') {
+                    if (pos >= len) return null
+                    pos++
+                } else if (c == '"') {
+                    return start to pos
+                }
+            }
+            return null
+        }
+
+        fun readIntOrNull(): Int? {
+            skipWhitespace()
+            val start = pos
+            if (pos < len && s[pos] == '-') pos++
+            var hasDigits = false
+            while (pos < len && s[pos] in '0'..'9') {
+                hasDigits = true
+                pos++
+            }
+            if (!hasDigits || (pos < len && (s[pos] == '.' || s[pos] == 'e' || s[pos] == 'E'))) {
+                pos = start
+                return null
+            }
+            return s.substring(start, pos).toIntOrNull()
+        }
+
+        fun skipValue(): Boolean {
+            skipWhitespace()
+            if (pos >= len) return false
+            return when (s[pos]) {
+                '"' -> readStringBounds() != null
+                '{' -> skipContainer('{', '}')
+                '[' -> skipContainer('[', ']')
+                else -> {
+                    while (pos < len) {
+                        when (s[pos]) {
+                            ',', '}', ']', ' ', '\t', '\r', '\n' -> return true
+                            else -> pos++
+                        }
+                    }
+                    true
+                }
+            }
+        }
+
+        private fun skipContainer(open: Char, close: Char): Boolean {
+            if (pos >= len || s[pos] != open) return false
+            var depth = 0
+            while (pos < len) {
+                when (s[pos++]) {
+                    '"' -> {
+                        while (pos < len) {
+                            val sc = s[pos++]
+                            if (sc == '\\') {
+                                if (pos >= len) return false
+                                pos++
+                            } else if (sc == '"') {
+                                break
+                            }
+                        }
+                    }
+                    open -> depth++
+                    close -> {
+                        depth--
+                        if (depth == 0) return true
+                    }
+                }
+            }
+            return false
+        }
+
+        fun readChildObjectErrorCode(): Int? {
+            skipWhitespace()
+            if (peek() != '{') return null
+            consume()
+            var foundCode: Int? = null
+            while (true) {
+                skipWhitespace()
+                val c = peek()
+                if (c == '}') {
+                    consume()
+                    return foundCode
+                }
+                if (c == ',') {
+                    consume()
+                    continue
+                }
+                val keyBounds = readStringBounds() ?: return null
+                skipWhitespace()
+                if (peek() != ':') return null
+                consume()
+                skipWhitespace()
+                if (matchesRawKey(keyBounds.first, keyBounds.second, "code")) {
+                    val code = readIntOrNull()
+                    if (code != null) {
+                        foundCode = code
+                    } else if (!skipValue()) {
+                        return null
+                    }
+                } else if (!skipValue()) {
+                    return null
+                }
+            }
+        }
+
+        fun matchesRawKey(start: Int, end: Int, target: String): Boolean {
+            if (end - start - 2 != target.length) return false
+            for (i in target.indices) {
+                if (s[start + 1 + i] != target[i]) return false
+            }
+            return true
         }
     }
 

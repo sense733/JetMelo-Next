@@ -3,7 +3,6 @@ package com.rcmiku.ncmapi.api.account
 import com.rcmiku.ncmapi.model.FavoriteSongResponse
 import com.rcmiku.ncmapi.model.GeneralResponse
 import com.rcmiku.ncmapi.model.RecordResponse
-import com.rcmiku.ncmapi.model.UserDetailResponse
 import com.rcmiku.ncmapi.model.UserInfoBatch
 import com.rcmiku.ncmapi.model.UserPlaylistData
 import com.rcmiku.ncmapi.model.UserPlaylistResponse
@@ -17,23 +16,13 @@ import kotlinx.serialization.json.jsonPrimitive
 object AccountApi {
     private const val DEFAULT_USER_PLAYLIST_LIMIT = 1000
     private const val BATCH_USER_PLAYLIST_LIMIT = 1000
+    private const val MAX_USER_PLAYLIST_PAGES = 20
 
     private fun maskId(id: Long): String {
         val str = id.toString()
         return if (str.length <= 4) "****" else str.take(2) + "****" + str.takeLast(2)
     }
 
-    suspend fun getSubcount(): Result<GeneralResponse> {
-        return runCatching {
-            val body = HttpManager.request(
-                url = "/api/subcount",
-                data = emptyMap(),
-                crypto = HttpManager.CryptoType.WEAPI
-            )
-            json.decodeFromString(GeneralResponse.serializer(), body)
-        }
-    }
-    
     suspend fun getUserPlaylist(uid: Long, offset: Int = 0, limit: Int = 30): Result<UserPlaylistResponse> {
         return runCatching {
             require(uid > 0) { "Invalid user id: ${maskId(uid)}" }
@@ -57,15 +46,24 @@ object AccountApi {
         return runCatching {
             require(userId > 0) { "Invalid user id: ${maskId(userId)}" }
             val allPlaylists = mutableListOf<com.rcmiku.ncmapi.model.Playlist>()
+            val seenIds = HashSet<Long>()
             var offset = 0
             val pageSize = DEFAULT_USER_PLAYLIST_LIMIT
-            var lastCode: Int
-            while (true) {
+            var lastCode = 200
+            var pages = 0
+            while (pages < MAX_USER_PLAYLIST_PAGES) {
                 val raw = getUserPlaylist(uid = userId, offset = offset, limit = pageSize).getOrThrow()
                 lastCode = raw.code
                 val currentBatch = raw.playlist
-                allPlaylists.addAll(currentBatch)
-                if (currentBatch.size < pageSize) break
+                var addedCount = 0
+                for (item in currentBatch) {
+                    if (seenIds.add(item.id)) {
+                        allPlaylists.add(item)
+                        addedCount++
+                    }
+                }
+                pages++
+                if (currentBatch.size < pageSize || addedCount == 0) break
                 offset += currentBatch.size
             }
             val list = when (userPlaylistType) {
@@ -188,20 +186,6 @@ object AccountApi {
     }
 
     suspend fun account(): Result<UserInfoBatch> = accountInfo()
-
-    suspend fun userDetail(uid: Long): Result<UserDetailResponse> {
-        return runCatching {
-            require(uid > 0) { "Invalid user id: ${maskId(uid)}" }
-            val body = HttpManager.request(
-                url = "/api/v1/user/detail/$uid",
-                data = emptyMap(),
-                crypto = HttpManager.CryptoType.WEAPI
-            )
-            json.decodeFromString(UserDetailResponse.serializer(), body)
-        }
-    }
-
-    suspend fun favoriteSongLikeChange(): Result<Any> = favoriteSongIds()
 
     suspend fun songRecord(uid: Long, type: SongRecordType = SongRecordType.WEEK): Result<RecordResponse> {
         return runCatching {

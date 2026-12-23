@@ -69,17 +69,21 @@ object CookieProvider {
         }
     }
 
+    private fun isRealSessionCookie(map: Map<String, String>): Boolean {
+        val musicU = map["MUSIC_U"]
+        if (!musicU.isNullOrBlank()) return true
+        val musicA = map["MUSIC_A"]
+        return !musicA.isNullOrBlank() && !musicA.startsWith("guest_")
+    }
+
     fun hasValidSession(): Boolean {
-        val current = cookie
-        val sessionCookie = current["MUSIC_U"] ?: current["MUSIC_A"]
-        return !sessionCookie.isNullOrBlank()
+        return isRealSessionCookie(cookie)
     }
 
     fun hasValidSession(cookieJson: String): Boolean {
         return try {
             val map = json.decodeFromString<Map<String, String>>(cookieJson)
-            val sessionCookie = map["MUSIC_U"] ?: map["MUSIC_A"]
-            !sessionCookie.isNullOrBlank()
+            isRealSessionCookie(map)
         } catch (_: Exception) {
             false
         }
