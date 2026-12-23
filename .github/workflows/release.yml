@@ -112,13 +112,16 @@ jobs:
           echo "::notice::Release 已创建，请补充「已知问题」与「暂不支持场景」后再对外说明"
 
       - name: 同步 APK 与 version.json 至更新服务器
-        if: ${{ secrets.UPDATE_SERVER_SSH_KEY != '' && secrets.UPDATE_SERVER_HOST != '' }}
         env:
           SSH_KEY: ${{ secrets.UPDATE_SERVER_SSH_KEY }}
           SERVER_HOST: ${{ secrets.UPDATE_SERVER_HOST }}
           SERVER_USER: ${{ secrets.UPDATE_SERVER_USER }}
         run: |
           set -euo pipefail
+          if [ -z "${SSH_KEY}" ] || [ -z "${SERVER_HOST}" ]; then
+            echo "未配置更新服务器 Secrets，跳过同步步骤"
+            exit 0
+          fi
           SERVER_USER="${SERVER_USER:-root}"
           TAG="${GITHUB_REF_NAME}"
           VERSION_NAME="${TAG#v}"
