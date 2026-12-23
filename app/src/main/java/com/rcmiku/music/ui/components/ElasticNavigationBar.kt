@@ -32,9 +32,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -60,11 +63,39 @@ private const val POSITION_EPSILON_PX = 0.25f
 private const val VELOCITY_EPSILON_PX_PER_SEC = 1f
 private const val MAX_FRAME_DELTA_SEC = 0.05f
 private const val ACTIVE_SCALE_BOOST = 0.08f
+private const val SPEED_NORM_REFERENCE_PX_PER_SEC = 1800f
+private const val MAX_STRETCH_SQUASH = 0.09f
+private const val MIN_SQUASH_SCALE = 0.88f
 
 private val PillWidth = 64.dp
 private val PillHeight = 32.dp
 private val IconSize = 24.dp
 private val IconLabelSpacing = 4.dp
+private val PillLiftMax = 1.5.dp
+private val PillShadowOffsetMax = 2.5.dp
+
+internal data class PillDepthMetrics(
+    val heightScale: Float,
+    val motionActivity: Float
+)
+
+internal fun computePillDepthMetrics(
+    widthPx: Float,
+    restingWidthPx: Float,
+    velLeftPxPerSec: Float,
+    velRightPxPerSec: Float
+): PillDepthMetrics {
+    val safeResting = restingWidthPx.coerceAtLeast(1f)
+    val stretchRatio = ((widthPx - safeResting) / safeResting).coerceIn(0f, 1.5f)
+    val avgSpeed = (abs(velLeftPxPerSec) + abs(velRightPxPerSec)) * 0.5f
+    val speedNorm = (avgSpeed / SPEED_NORM_REFERENCE_PX_PER_SEC).coerceIn(0f, 1f)
+    val heightScale = (1f - MAX_STRETCH_SQUASH * stretchRatio).coerceIn(MIN_SQUASH_SCALE, 1f)
+    val motionActivity = maxOf(stretchRatio * 0.85f, speedNorm).coerceIn(0f, 1f)
+    return PillDepthMetrics(
+        heightScale = heightScale,
+        motionActivity = motionActivity
+    )
+}
 
 internal fun stepSpring(
     x: Float,
@@ -135,9 +166,12 @@ fun ElasticNavigationBar(
 
     val context = LocalContext.current
     val density = LocalDensity.current
+    val isDarkTheme = containerColor.luminance() < 0.5f
     val pillWidthPx = with(density) { PillWidth.toPx() }
     val pillHeightPx = with(density) { PillHeight.toPx() }
     val minPillWidthPx = pillHeightPx
+    val pillLiftMaxPx = with(density) { PillLiftMax.toPx() }
+    val pillShadowOffsetMaxPx = with(density) { PillShadowOffsetMax.toPx() }
 
     val springState = remember { ElasticPillSpringState() }
     var rowWidthPx by remember { mutableFloatStateOf(0f) }
@@ -257,19 +291,79 @@ fun ElasticNavigationBar(
                     val left = springState.curLeft
                     val right = springState.curRight
                     val width = (right - left).coerceAtLeast(minPillWidthPx)
-                    val top = if (pillTopPx >= 0f) {
+                    val restingTop = if (pillTopPx >= 0f) {
                         pillTopPx
                     } else {
                         val contentHeight = pillHeightPx + IconLabelSpacing.toPx() + 16.dp.toPx()
                         ((size.height - contentHeight) / 2f).coerceAtLeast(0f)
                     }
 
-                    drawRoundRect(
-                        color = indicatorColor,
-                        topLeft = Offset(left, top),
-                        size = Size(width, pillHeightPx),
-                        cornerRadius = CornerRadius(pillHeightPx / 2f, pillHeightPx / 2f)
+                    val depth = computePillDepthMetrics(
+                        widthPx = width,
+                        restingWidthPx = pillWidthPx,
+                        velLeftPxPerSec = springState.velLeft,
+                        velRightPxPerSec = springState.velRight
                     )
+                    val activity = depth.motionActivity
+                    val currentHeight = pillHeightPx * depth.heightScale
+                    val liftOffset = -pillLiftMaxPx * activity
+                    val top = restingTop + (pillHeightPx - currentHeight) * 0.5f + liftOffset
+                    val cornerRadius = CornerRadius(currentHeight / 2f, currentHeight / 2f)
+
+                    if (activity > 0.01f) {
+                        val shadowExpand = 1.dp.toPx() * activity
+                        val shadowAlpha = (if (isDarkTheme) 0.26f else 0.11f) * activity
+                        drawRoundRect(
+                            color = Color.Black.copy(alpha = shadowAlpha),
+                            topLeft = Offset(
+                                left - shadowExpand * 0.5f,
+                                top + pillShadowOffsetMaxPx * activity
+                            ),
+                            size = Size(width + shadowExpand, currentHeight + shadowExpand * 0.5f),
+                            cornerRadius = cornerRadius
+                        )
+                    }
+
+                    val topHighlightMix = (0.03f + 0.14f * activity) * (if (isDarkTheme) 0.75f else 1f)
+                    val bottomShadeMix = (0.02f + 0.08f * activity) * (if (isDarkTheme) 1.15f else 0.65f)
+                    val pillBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            lerp(indicatorColor, Color.White, topHighlightMix),
+                            indicatorColor,
+                            lerp(indicatorColor, Color.Black, bottomShadeMix)
+                        ),
+                        startY = top,
+                        endY = top + currentHeight
+                    )
+
+                    drawRoundRect(
+                        brush = pillBrush,
+                        topLeft = Offset(left, top),
+                        size = Size(width, currentHeight),
+                        cornerRadius = cornerRadius
+                    )
+
+                    if (activity > 0.01f) {
+                        val rimAlpha = (if (isDarkTheme) 0.22f else 0.42f) * activity
+                        val strokeWidth = 1.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = rimAlpha),
+                                    Color.Transparent
+                                ),
+                                startY = top,
+                                endY = top + currentHeight * 0.7f
+                            ),
+                            topLeft = Offset(left + strokeWidth * 0.5f, top + strokeWidth * 0.5f),
+                            size = Size(
+                                (width - strokeWidth).coerceAtLeast(0f),
+                                (currentHeight - strokeWidth).coerceAtLeast(0f)
+                            ),
+                            cornerRadius = cornerRadius,
+                            style = Stroke(width = strokeWidth)
+                        )
+                    }
                 }
         ) {
             Row(

@@ -89,4 +89,29 @@ class ElasticNavigationBarTest {
         assertTrue(interpolateTabIndex(990f, centers) > 2f)
         assertTrue(abs(interpolateTabIndex(90f, centers) - (-0.25f)) < 0.0001f)
     }
+
+    @Test
+    fun pillDepthMetricsStayFlatAtRestAndSquashDuringMotion() {
+        val restingWidth = 176f
+
+        val atRest = computePillDepthMetrics(
+            widthPx = restingWidth,
+            restingWidthPx = restingWidth,
+            velLeftPxPerSec = 0f,
+            velRightPxPerSec = 0f
+        )
+        assertEquals(1f, atRest.heightScale, 0.0001f)
+        assertEquals(0f, atRest.motionActivity, 0.0001f)
+
+        val stretchedAndFast = computePillDepthMetrics(
+            widthPx = restingWidth * 1.6f,
+            restingWidthPx = restingWidth,
+            velLeftPxPerSec = 600f,
+            velRightPxPerSec = 1800f
+        )
+        assertTrue(stretchedAndFast.heightScale < 1f)
+        assertTrue(stretchedAndFast.heightScale >= 0.88f)
+        assertTrue(stretchedAndFast.motionActivity > 0.5f)
+        assertTrue(stretchedAndFast.motionActivity <= 1f)
+    }
 }
