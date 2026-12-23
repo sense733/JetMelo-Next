@@ -34,7 +34,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -160,15 +159,48 @@ fun RecordScreen(
 @Composable
 fun TabIndicatorScope.FancyAnimatedIndicatorWithModifier(index: Int) {
     val indicatorColor = MaterialTheme.colorScheme.primary
+    var targetRange by remember { mutableStateOf<Pair<Dp, Dp>?>(null) }
     var startAnimatable by remember { mutableStateOf<Animatable<Dp, AnimationVector1D>?>(null) }
     var endAnimatable by remember { mutableStateOf<Animatable<Dp, AnimationVector1D>?>(null) }
-    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(targetRange) {
+        val (newStart, newEnd) = targetRange ?: return@LaunchedEffect
+        val startAnim = startAnimatable ?: return@LaunchedEffect
+        val endAnim = endAnimatable ?: return@LaunchedEffect
+
+        if (endAnim.targetValue != newEnd) {
+            endAnim.animateTo(
+                newEnd,
+                animationSpec = if (endAnim.targetValue < newEnd) {
+                    spring(dampingRatio = 1f, stiffness = 1000f)
+                } else {
+                    spring(dampingRatio = 1f, stiffness = 50f)
+                }
+            )
+        }
+        if (startAnim.targetValue != newStart) {
+            startAnim.animateTo(
+                newStart,
+                animationSpec = if (startAnim.targetValue < newStart) {
+                    spring(dampingRatio = 1f, stiffness = 50f)
+                } else {
+                    spring(dampingRatio = 1f, stiffness = 1000f)
+                }
+            )
+        }
+    }
 
     Box(
         Modifier
             .tabIndicatorLayout { measurable: Measurable,
                                   constraints: Constraints,
                                   tabPositions: List<TabPosition> ->
+                if (index !in tabPositions.indices) {
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = 0))
+                    return@tabIndicatorLayout layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(0, 0)
+                    }
+                }
                 val newStart = tabPositions[index].left
                 val newEnd = tabPositions[index].right
                 val startAnim =
@@ -179,32 +211,9 @@ fun TabIndicatorScope.FancyAnimatedIndicatorWithModifier(index: Int) {
                     endAnimatable
                         ?: Animatable(newEnd, Dp.VectorConverter).also { endAnimatable = it }
 
-                if (endAnim.targetValue != newEnd) {
-                    coroutineScope.launch {
-                        endAnim.animateTo(
-                            newEnd,
-                            animationSpec =
-                                if (endAnim.targetValue < newEnd) {
-                                    spring(dampingRatio = 1f, stiffness = 1000f)
-                                } else {
-                                    spring(dampingRatio = 1f, stiffness = 50f)
-                                }
-                        )
-                    }
-                }
-
-                if (startAnim.targetValue != newStart) {
-                    coroutineScope.launch {
-                        startAnim.animateTo(
-                            newStart,
-                            animationSpec =
-                                if (startAnim.targetValue < newStart) {
-                                    spring(dampingRatio = 1f, stiffness = 50f)
-                                } else {
-                                    spring(dampingRatio = 1f, stiffness = 1000f)
-                                }
-                        )
-                    }
+                val newRange = newStart to newEnd
+                if (targetRange != newRange) {
+                    targetRange = newRange
                 }
 
                 val indicatorEnd = endAnim.value.roundToPx()

@@ -476,7 +476,6 @@ fun SearchScreen(
         song = selectSong,
         onDismiss = {
             openBottomSheet = false
-            selectSong = null
         },
         openBottomSheet = openBottomSheet && selectSong != null
     )

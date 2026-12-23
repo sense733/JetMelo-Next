@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -211,7 +211,7 @@ fun ExploreScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(topList.list.take(5), key = { it.id }) { chart ->
+                            itemsIndexed(topList.list.take(5), key = { index, chart -> "${chart.id}_$index" }) { _, chart ->
                                 Box(
                                     modifier = Modifier.width(280.dp)
                                 ) {
@@ -270,7 +270,7 @@ fun ExploreScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(weekData, key = { it.id }) { album ->
+                            itemsIndexed(weekData, key = { index, album -> "${album.id}_$index" }) { _, album ->
                                 Column(
                                     modifier = Modifier
                                         .width(150.dp)
@@ -360,7 +360,7 @@ fun ExploreScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(monthData, key = { it.id }) { album ->
+                            itemsIndexed(monthData, key = { index, album -> "${album.id}_$index" }) { _, album ->
                                 Column(
                                     modifier = Modifier
                                         .width(150.dp)

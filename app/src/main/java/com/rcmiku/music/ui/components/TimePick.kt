@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -173,6 +174,9 @@ fun InteractiveButton(
         animationSpec = tween(300)
     )
 
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+
     Surface(
         shape = CircleShape,
         color = animateColor,
@@ -181,7 +185,7 @@ fun InteractiveButton(
             .size(size)
             .scale(animateIconSize)
             .clip(CircleShape)
-            .pointerInput(interactionSource, onClick, onLongPress) {
+            .pointerInput(interactionSource) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val pressInteraction = PressInteraction.Press(down.position)
@@ -191,19 +195,22 @@ fun InteractiveButton(
                         delay(longPressDelay)
                         isLongPress = true
                         while (isActive) {
-                            onLongPress()
+                            currentOnLongPress()
                             delay(repeatInterval)
                         }
                     }
-                    val up = waitForUpOrCancellation()
-                    pressJob.cancel()
-                    if (up != null) {
-                        scope.launch { interactionSource.emit(PressInteraction.Release(pressInteraction)) }
-                        if (!isLongPress) {
-                            onClick()
+                    try {
+                        val up = waitForUpOrCancellation()
+                        if (up != null) {
+                            scope.launch { interactionSource.emit(PressInteraction.Release(pressInteraction)) }
+                            if (!isLongPress) {
+                                currentOnClick()
+                            }
+                        } else {
+                            scope.launch { interactionSource.emit(PressInteraction.Cancel(pressInteraction)) }
                         }
-                    } else {
-                        scope.launch { interactionSource.emit(PressInteraction.Cancel(pressInteraction)) }
+                    } finally {
+                        pressJob.cancel()
                     }
                 }
             }

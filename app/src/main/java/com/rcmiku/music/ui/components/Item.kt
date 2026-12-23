@@ -420,24 +420,32 @@ fun SongListItem(
     isActive: Boolean = false,
     isPlaying: Boolean = false,
     trailingContent: @Composable RowScope.() -> Unit = {},
-) = ListItem(
-    title = if (songIndex != null) String.format(java.util.Locale.getDefault(), "%d. ", songIndex) + song.name else song.name,
-    subtitle = song.ar.joinToString("/") { it.name },
-    badges = badges,
-    thumbnailContent = {
-        ItemThumbnail(
-            thumbnailUrl = song.al.picUrl,
-            cacheKey = song.al.picUrl.ifEmpty { song.id.toString() },
-            albumIndex = albumIndex,
-            isActive = isActive,
-            isPlaying = isPlaying,
-            shape = ListItemThumbnailShape,
-            modifier = Modifier.size(ListThumbnailSize)
-        )
-    },
-    trailingContent = trailingContent,
-    modifier = modifier
-)
+) {
+    val formattedTitle = remember(songIndex, song.name) {
+        if (songIndex != null) String.format(java.util.Locale.getDefault(), "%d. ", songIndex) + song.name else song.name
+    }
+    val formattedSubtitle = remember(song.id, song.ar) {
+        song.ar.joinToString("/") { it.name }
+    }
+    ListItem(
+        title = formattedTitle,
+        subtitle = formattedSubtitle,
+        badges = badges,
+        thumbnailContent = {
+            ItemThumbnail(
+                thumbnailUrl = song.al.picUrl,
+                cacheKey = song.al.picUrl.ifEmpty { song.id.toString() },
+                albumIndex = albumIndex,
+                isActive = isActive,
+                isPlaying = isPlaying,
+                shape = ListItemThumbnailShape,
+                modifier = Modifier.size(ListThumbnailSize)
+            )
+        },
+        trailingContent = trailingContent,
+        modifier = modifier
+    )
+}
 
 
 @Composable
@@ -450,24 +458,32 @@ fun RadioListItem(
     isActive: Boolean = false,
     isPlaying: Boolean = false,
     trailingContent: @Composable RowScope.() -> Unit = {},
-) = ListItem(
-    title = if (radioIndex != null) String.format(java.util.Locale.getDefault(), "%d. ", radioIndex) + radio.mainSong.name else radio.mainSong.name,
-    subtitle = formatTimestamp(radio.createTime) + " " + radio.mainSong.artists.joinToString("/") { it.name },
-    badges = badges,
-    thumbnailContent = {
-        ItemThumbnail(
-            thumbnailUrl = radio.coverUrl,
-            cacheKey = radio.coverUrl.ifEmpty { radio.id.toString() },
-            albumIndex = albumIndex,
-            isActive = isActive,
-            isPlaying = isPlaying,
-            shape = ListItemThumbnailShape,
-            modifier = Modifier.size(ListThumbnailSize)
-        )
-    },
-    trailingContent = trailingContent,
-    modifier = modifier
-)
+) {
+    val formattedTitle = remember(radioIndex, radio.mainSong.name) {
+        if (radioIndex != null) String.format(java.util.Locale.getDefault(), "%d. ", radioIndex) + radio.mainSong.name else radio.mainSong.name
+    }
+    val formattedSubtitle = remember(radio.id, radio.createTime, radio.mainSong.artists) {
+        formatTimestamp(radio.createTime) + " " + radio.mainSong.artists.joinToString("/") { it.name }
+    }
+    ListItem(
+        title = formattedTitle,
+        subtitle = formattedSubtitle,
+        badges = badges,
+        thumbnailContent = {
+            ItemThumbnail(
+                thumbnailUrl = radio.coverUrl,
+                cacheKey = radio.coverUrl.ifEmpty { radio.id.toString() },
+                albumIndex = albumIndex,
+                isActive = isActive,
+                isPlaying = isPlaying,
+                shape = ListItemThumbnailShape,
+                modifier = Modifier.size(ListThumbnailSize)
+            )
+        },
+        trailingContent = trailingContent,
+        modifier = modifier
+    )
+}
 
 
 @Composable

@@ -3,6 +3,7 @@ package com.rcmiku.music.ui.components
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -239,8 +240,16 @@ fun Player(
     LaunchedEffect(mediaId) {
         val songJson = playerState?.currentMediaItem?.mediaMetadata?.extras?.getString("song")
         currentSong = if (songJson != null) {
-            withContext(Dispatchers.Default) {
-                runCatching { json.decodeFromString<Song>(songJson) }.getOrNull()
+            val cacheKey = mediaId?.takeIf { it.isNotEmpty() } ?: songJson
+            val cached = playerSongJsonCache.get(cacheKey)
+            if (cached != null && cached.first == songJson) {
+                cached.second
+            } else {
+                withContext(Dispatchers.Default) {
+                    runCatching { json.decodeFromString<Song>(songJson) }.getOrNull()
+                }?.also { decoded ->
+                    playerSongJsonCache.put(cacheKey, songJson to decoded)
+                }
             }
         } else {
             null
@@ -455,6 +464,7 @@ fun Player(
                     accentColor = animatedAccentColor,
                     inactiveTrackColor = contentColors.trackInactive,
                     timeTextColor = contentColors.secondaryContent,
+                    isActive = controlsAlpha > 0.05f,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -583,6 +593,8 @@ fun Player(
     }
 }
 
+private val playerSongJsonCache = LruCache<String, Pair<String, Song>>(64)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtistBottomSheet(
@@ -595,10 +607,19 @@ fun ArtistBottomSheet(
     val context = LocalContext.current
     val bottomSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     LaunchedEffect(openBottomSheet) {
-        if (openBottomSheet) {
-            bottomSheetState.show()
-        } else {
-            bottomSheetState.hide()
+        try {
+            if (openBottomSheet) {
+                if (!bottomSheetState.isVisible) {
+                    bottomSheetState.show()
+                }
+            } else {
+                if (bottomSheetState.isVisible) {
+                    bottomSheetState.hide()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
         }
     }
 
@@ -702,7 +723,8 @@ private fun PlayerProgressSlider(
     accentColor: Color,
     modifier: Modifier = Modifier,
     inactiveTrackColor: Color = Color.White.copy(alpha = 0.25f),
-    timeTextColor: Color = Color.White.copy(alpha = 0.7f)
+    timeTextColor: Color = Color.White.copy(alpha = 0.7f),
+    isActive: Boolean = true
 ) {
     val playerController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
@@ -721,10 +743,10 @@ private fun PlayerProgressSlider(
         val initialDur = playerState?.player?.duration ?: 0L
         mutableLongStateOf(if (initialDur > 0 && initialDur != C.TIME_UNSET) initialDur else 0L)
     }
-    var sliderPosition by remember {
+    var sliderPosition by remember(currentMediaId) {
         mutableStateOf<Long?>(null)
     }
-    val isDragging by remember {
+    val isDragging by remember(currentMediaId) {
         derivedStateOf { sliderPosition != null }
     }
 
@@ -733,8 +755,21 @@ private fun PlayerProgressSlider(
 
     val pollIntervalMs = 100L
 
-    LaunchedEffect(playbackState, isPlaying, currentMediaId) {
-        while (isActive) {
+    LaunchedEffect(playbackState, isPlaying, currentMediaId, isActive) {
+        if (!isActive) return@LaunchedEffect
+        val shouldPoll = isPlaying && playbackState == STATE_READY
+        if (!shouldPoll) {
+            if (!isDragging && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                val rawPos = playerState?.player?.currentPosition ?: 0L
+                val dur = playerState?.player?.duration ?: 0L
+                if (dur > 0 && dur != C.TIME_UNSET) {
+                    duration = dur
+                }
+                animatablePosition.snapTo(rawPos.toFloat())
+            }
+            return@LaunchedEffect
+        }
+        while (this.isActive) {
             if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 delay(1000)
                 continue
@@ -762,7 +797,7 @@ private fun PlayerProgressSlider(
                 val diff = kotlin.math.abs(rawPos.toFloat() - currentAnimVal)
                 if (diff > 1500f) {
                     animatablePosition.snapTo(rawPos.toFloat())
-                } else if (isPlaying && playbackState == STATE_READY) {
+                } else {
                     val maxTarget = if (duration > 0) duration.toFloat() else Float.MAX_VALUE
                     val targetPos = (rawPos + pollIntervalMs).toFloat().coerceAtMost(maxTarget)
                     try {
@@ -775,10 +810,8 @@ private fun PlayerProgressSlider(
                         )
                         continue
                     } catch (e: CancellationException) {
-                        if (!isActive) throw e
+                        if (!this.isActive) throw e
                     }
-                } else {
-                    animatablePosition.snapTo(rawPos.toFloat())
                 }
             }
             delay(pollIntervalMs)
@@ -790,14 +823,17 @@ private fun PlayerProgressSlider(
         val safeDuration = if (duration > 0 && duration != C.TIME_UNSET) duration else 0L
         val seekEnabled = safeDuration > 0 && playbackState != STATE_IDLE
 
-        val sliderColors = SliderDefaults.colors(
-            thumbColor = accentColor,
-            activeTrackColor = accentColor,
-            inactiveTrackColor = inactiveTrackColor,
-            disabledThumbColor = accentColor.copy(alpha = 0.38f),
-            disabledActiveTrackColor = accentColor.copy(alpha = 0.38f),
-            disabledInactiveTrackColor = inactiveTrackColor.copy(alpha = 0.5f)
-        )
+        val baseSliderColors = SliderDefaults.colors()
+        val sliderColors = remember(baseSliderColors, accentColor, inactiveTrackColor) {
+            baseSliderColors.copy(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = inactiveTrackColor,
+                disabledThumbColor = accentColor.copy(alpha = 0.38f),
+                disabledActiveTrackColor = accentColor.copy(alpha = 0.38f),
+                disabledInactiveTrackColor = inactiveTrackColor.copy(alpha = 0.5f)
+            )
+        }
         val positionProvider = remember(animatablePosition) {
             { sliderPosition?.toFloat() ?: animatablePosition.value }
         }

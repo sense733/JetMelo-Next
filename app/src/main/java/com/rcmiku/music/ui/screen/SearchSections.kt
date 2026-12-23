@@ -92,13 +92,15 @@ internal fun shouldPopOnBack(
     cameFromAutoSubmit: Boolean
 ): Boolean = !(mode == SearchContentMode.RESULTS && !cameFromAutoSubmit)
 
+private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
+
 fun highlightSearchKeyword(
     text: String,
     query: String,
     highlightColor: Color
 ): AnnotatedString {
     if (query.isBlank()) return AnnotatedString(text)
-    val tokens = query.trim().split("\\s+".toRegex()).filter { it.isNotEmpty() }
+    val tokens = query.trim().split(SEARCH_WHITESPACE_REGEX).filter { it.isNotEmpty() }
     if (tokens.isEmpty()) return AnnotatedString(text)
     val regex = Regex(tokens.joinToString("|") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
     val matches = regex.findAll(text).toList()

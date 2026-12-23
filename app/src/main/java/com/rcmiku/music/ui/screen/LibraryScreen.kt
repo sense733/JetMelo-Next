@@ -208,7 +208,8 @@ fun LibraryScreen(
                                 iconTint = errorColor,
                                 iconBackground = errorColor.copy(alpha = 0.12f),
                                 onClick = {
-                                    favoriteSongState?.data?.let { fav ->
+                                    val fav = favoriteSongState?.data
+                                    if (fav != null) {
                                         navController.navigate(
                                             PlaylistNav(
                                                 playlistId = fav.id,
@@ -217,6 +218,8 @@ fun LibraryScreen(
                                                 title = fav.name
                                             )
                                         )
+                                    } else {
+                                        navController.navigate(Screen.Login.route)
                                     }
                                 }
                             ),
@@ -231,8 +234,11 @@ fun LibraryScreen(
                                 iconTint = MaterialTheme.colorScheme.primary,
                                 iconBackground = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                 onClick = {
-                                    userInfoBatchState?.account?.profile?.userId?.let {
-                                        navController.navigate(CloudSongNav(uid = it))
+                                    val uid = userInfoBatchState?.account?.profile?.userId
+                                    if (uid != null) {
+                                        navController.navigate(CloudSongNav(uid = uid))
+                                    } else {
+                                        navController.navigate(Screen.Login.route)
                                     }
                                 }
                             ),
@@ -252,8 +258,11 @@ fun LibraryScreen(
                                 iconTint = MaterialTheme.colorScheme.tertiary,
                                 iconBackground = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
                                 onClick = {
-                                    userInfoBatchState?.account?.profile?.userId?.let {
-                                        navController.navigate(RecordNav(uid = it))
+                                    val uid = userInfoBatchState?.account?.profile?.userId
+                                    if (uid != null) {
+                                        navController.navigate(RecordNav(uid = uid))
+                                    } else {
+                                        navController.navigate(Screen.Login.route)
                                     }
                                 }
                             ),

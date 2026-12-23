@@ -8,6 +8,7 @@ import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDp
@@ -459,8 +460,9 @@ fun PlayerTransform(
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         subViewTransition.AnimatedContent(
+                            contentKey = { it },
                             transitionSpec = {
-                                if (targetState == LYRIC_VIEW) {
+                                val contentTransform = if (targetState == LYRIC_VIEW) {
                                     fadeIn(
                                         animationSpec = tween(
                                             delayMillis = 30,
@@ -487,6 +489,7 @@ fun PlayerTransform(
                                         )
                                     )
                                 }
+                                contentTransform using SizeTransform(clip = false)
                             },
                             modifier = Modifier.fillMaxSize()
                         ) { targetView ->
@@ -535,7 +538,12 @@ fun PlayerTransform(
                                         showBackground = false,
                                         onArtworkPositioned = { rect ->
                                             val current = fullArtworkRect
-                                            if (current == null || kotlin.math.abs(current.top - rect.top) > 0.5f || kotlin.math.abs(current.left - rect.left) > 0.5f) {
+                                            if (current == null ||
+                                                kotlin.math.abs(current.top - rect.top) > 0.5f ||
+                                                kotlin.math.abs(current.left - rect.left) > 0.5f ||
+                                                kotlin.math.abs(current.width - rect.width) > 0.5f ||
+                                                kotlin.math.abs(current.height - rect.height) > 0.5f
+                                            ) {
                                                 fullArtworkRect = rect
                                             }
                                         },
@@ -661,6 +669,7 @@ fun PlayerTransform(
 
                         MiniPlayerControls(
                             isPlaying = playerState?.isPlaying == true,
+                            isVisible = !isExpanded,
                             onTogglePlayPause = {
                                 if (playerState?.isPlaying == true) mediaController?.pause()
                                 else mediaController?.play()

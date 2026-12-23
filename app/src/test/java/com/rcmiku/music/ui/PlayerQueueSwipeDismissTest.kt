@@ -69,7 +69,7 @@ class PlayerQueueSwipeDismissTest {
                 fallbackDistancePx = fallbackDistance
             )
         )
-        assertTrue(
+        assertFalse(
             shouldDismissQueueItemOnRelease(
                 offsetX = -160f,
                 velocityXPxPerSec = -2000f,

@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -67,12 +67,16 @@ import kotlinx.coroutines.launch
 @Composable
 fun ListScreen(
     navController: NavHostController,
-    exploreScreenViewModel: ExploreScreenViewModel = runCatching {
+    exploreScreenViewModel: ExploreScreenViewModel = run {
         val parentEntry = remember(navController) {
-            navController.getBackStackEntry(Screen.Explore.route)
+            runCatching { navController.getBackStackEntry(Screen.Explore.route) }.getOrNull()
         }
-        hiltViewModel<ExploreScreenViewModel>(parentEntry)
-    }.getOrElse { hiltViewModel() },
+        if (parentEntry != null) {
+            hiltViewModel<ExploreScreenViewModel>(parentEntry)
+        } else {
+            hiltViewModel()
+        }
+    },
     sharedTransitionScope: SharedTransitionScope,
     animatedContentScope: AnimatedContentScope,
     bottomContentPadding: Dp = 0.dp
@@ -135,7 +139,7 @@ fun ListScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    items(topList.list, key = { it.id }) { chart ->
+                    itemsIndexed(topList.list, key = { index, chart -> "${chart.id}_$index" }) { _, chart ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

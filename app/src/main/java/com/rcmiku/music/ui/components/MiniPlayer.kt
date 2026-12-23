@@ -133,6 +133,7 @@ fun MiniPlayer(
 
                 MiniPlayerControls(
                     isPlaying = playerState?.isPlaying == true,
+                    isVisible = controlsAlpha > 0.05f,
                     onTogglePlayPause = {
                         if (playerState?.isPlaying == true) {
                             mediaController?.pause()
@@ -247,7 +248,8 @@ fun MiniPlayerControls(
     isPlaying: Boolean,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isVisible: Boolean = true
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -255,6 +257,7 @@ fun MiniPlayerControls(
     ) {
         MiniPlayerPlayProgressButton(
             isPlaying = isPlaying,
+            isVisible = isVisible,
             onClick = onTogglePlayPause
         )
 
@@ -275,9 +278,10 @@ fun MiniPlayerControls(
 private fun MiniPlayerPlayProgressButton(
     isPlaying: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isVisible: Boolean = true
 ) {
-    val progress = rememberMiniPlayerProgress()
+    val progress = rememberMiniPlayerProgress(isVisible = isVisible)
     val contentColors = rememberPlayerContentColors(LocalArtworkColors.current)
     val accentColor by animateColorAsState(
         targetValue = contentColors.accent,
@@ -335,7 +339,7 @@ private fun MiniPlayerPlayProgressButton(
 }
 
 @Composable
-private fun rememberMiniPlayerProgress(): Float {
+private fun rememberMiniPlayerProgress(isVisible: Boolean = true): Float {
     val playerState = LocalPlayerState.current
     val playbackState = playerState?.playbackState
     val isPlaying = playerState?.isPlaying == true
@@ -349,7 +353,8 @@ private fun rememberMiniPlayerProgress(): Float {
         mutableLongStateOf(playerState?.player?.duration?.coerceAtLeast(0L) ?: 0L)
     }
 
-    LaunchedEffect(playbackState, isPlaying, currentMediaId) {
+    LaunchedEffect(playbackState, isPlaying, currentMediaId, isVisible) {
+        if (!isVisible) return@LaunchedEffect
         if (playbackState == STATE_READY && isPlaying) {
             while (isActive) {
                 if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {

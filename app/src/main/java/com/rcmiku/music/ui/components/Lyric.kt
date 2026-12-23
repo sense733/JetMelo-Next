@@ -212,8 +212,21 @@ internal fun resolveLyricViewportHeightPx(
     settledViewportHeightPx: Int
 ): Int = maxOf(measuredViewportHeightPx, settledViewportHeightPx).coerceAtLeast(0)
 
-private fun findLyricIndex(lines: List<LrcLine>, positionMs: Long): Int {
+private fun findLyricIndex(lines: List<LrcLine>, positionMs: Long, hintIndex: Int = -1): Int {
     if (lines.isEmpty()) return -1
+    if (hintIndex in lines.indices) {
+        val currentStart = lines[hintIndex].time
+        val nextStart = if (hintIndex + 1 < lines.size) lines[hintIndex + 1].time else Long.MAX_VALUE
+        if (positionMs >= currentStart && positionMs < nextStart) {
+            return hintIndex
+        }
+        if (hintIndex + 1 < lines.size && positionMs >= nextStart) {
+            val nextNextStart = if (hintIndex + 2 < lines.size) lines[hintIndex + 2].time else Long.MAX_VALUE
+            if (positionMs < nextNextStart) {
+                return hintIndex + 1
+            }
+        }
+    }
     var low = 0
     var high = lines.lastIndex
     var result = -1
@@ -355,29 +368,27 @@ fun Lyric(
         }
     }
 
-    LaunchedEffect(activeMusicId, playbackState, isPlaying, lrcLines) {
+    LaunchedEffect(activeMusicId, playbackState, isPlaying, lrcLines, isLyricActive, isLifecycleStarted) {
         val lines = lrcLines ?: return@LaunchedEffect
         if (lines.isEmpty() || playbackState != STATE_READY) return@LaunchedEffect
+        if (!isLyricActive || !isLifecycleStarted) return@LaunchedEffect
         if (isPlaying) {
             while (isActive) {
                 withFrameMillis {
                     val pos = playerState?.player?.currentPosition ?: 0L
                     playbackPositionState.longValue = pos
-                    val index = findLyricIndex(lines, pos + LYRIC_SCROLL_LOOKAHEAD_MS)
+                    val index = findLyricIndex(lines, pos + LYRIC_SCROLL_LOOKAHEAD_MS, currentIndex)
                     if (index != currentIndex) {
                         currentIndex = index
                     }
                 }
             }
         } else {
-            while (isActive) {
-                val pos = playerState?.player?.currentPosition ?: 0L
-                playbackPositionState.longValue = pos
-                val index = findLyricIndex(lines, pos + LYRIC_SCROLL_LOOKAHEAD_MS)
-                if (index != currentIndex) {
-                    currentIndex = index
-                }
-                delay(250L)
+            val pos = playerState?.player?.currentPosition ?: 0L
+            playbackPositionState.longValue = pos
+            val index = findLyricIndex(lines, pos + LYRIC_SCROLL_LOOKAHEAD_MS, currentIndex)
+            if (index != currentIndex) {
+                currentIndex = index
             }
         }
     }
@@ -921,6 +932,22 @@ private fun ProgressiveLyricText(
     modifier: Modifier = Modifier
 ) {
     var textLayoutResult by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val gradientColors = remember(activeLitColor, activeUnlitColor) {
+        listOf(activeLitColor, activeUnlitColor)
+    }
+    val cachedLineMetrics = remember(textLayoutResult) {
+        val layout = textLayoutResult ?: return@remember null
+        val count = layout.lineCount
+        if (count <= 0) return@remember null
+        val widths = FloatArray(count)
+        var total = 0f
+        for (i in 0 until count) {
+            val w = (layout.getLineRight(i) - layout.getLineLeft(i)).coerceAtLeast(0f)
+            widths[i] = w
+            total += w
+        }
+        widths to total
+    }
 
     Text(
         text = text,
@@ -995,7 +1022,7 @@ private fun ProgressiveLyricText(
                                                 val endX = sweep.frontierX + featherPx * 0.25f
                                                 drawRect(
                                                     brush = Brush.horizontalGradient(
-                                                        colors = listOf(activeLitColor, activeUnlitColor),
+                                                        colors = gradientColors,
                                                         startX = startX,
                                                         endX = endX
                                                     ),
@@ -1018,10 +1045,7 @@ private fun ProgressiveLyricText(
                             text = text
                         )
 
-                        var totalWidth = 0f
-                        for (i in 0 until lineCount) {
-                            totalWidth += (layout.getLineRight(i) - layout.getLineLeft(i)).coerceAtLeast(0f)
-                        }
+                        val (lineWidths, totalWidth) = cachedLineMetrics ?: return@drawWithContent
                         if (totalWidth <= 0f) return@drawWithContent
 
                         val filledDistance = totalWidth * progress
@@ -1030,8 +1054,7 @@ private fun ProgressiveLyricText(
 
                         for (i in 0 until lineCount) {
                             val lineLeft = layout.getLineLeft(i)
-                            val lineRight = layout.getLineRight(i)
-                            val lineWidth = (lineRight - lineLeft).coerceAtLeast(0f)
+                            val lineWidth = if (i < lineWidths.size) lineWidths[i] else 0f
                             val rectTop = if (i == 0) 0f else layout.getLineTop(i)
                             val rectBottom = if (i == lineCount - 1) size.height else layout.getLineBottom(i)
                             val rectHeight = (rectBottom - rectTop).coerceAtLeast(0f)
@@ -1060,7 +1083,7 @@ private fun ProgressiveLyricText(
                                         val endX = localX + featherPx * 0.2f
                                         drawRect(
                                             brush = Brush.horizontalGradient(
-                                                colors = listOf(activeLitColor, activeUnlitColor),
+                                                colors = gradientColors,
                                                 startX = startX,
                                                 endX = endX
                                             ),

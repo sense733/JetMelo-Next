@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,12 +143,7 @@ internal fun shouldDismissQueueItemOnRelease(
         return dragDistancePx >= fallbackDistancePx
     }
     val dragFraction = calculateQueueSwipeDragFraction(offsetX, itemWidthPx)
-    if (dragFraction >= QUEUE_SWIPE_DISMISS_THRESHOLD_FRACTION) {
-        return true
-    }
-    // Require minimal horizontal displacement so diagonal scroll flicks cannot trigger accidental removal.
-    return velocityXPxPerSec <= -flingVelocityThresholdPxPerSec &&
-        dragFraction >= QUEUE_SWIPE_MIN_FLING_DISTANCE_FRACTION
+    return dragFraction >= QUEUE_SWIPE_DISMISS_THRESHOLD_FRACTION
 }
 
 internal fun calculateQueueSwipeFlyoutOffsetPx(
@@ -256,6 +252,7 @@ fun PlayerQueue(
             var dragInfo by remember {
                 mutableStateOf<Triple<Int, Int, Int>?>(null)
             }
+            var activeDeleteAnimations by remember { mutableIntStateOf(0) }
             var lastManualScrollMs by remember { mutableLongStateOf(0L) }
 
             LaunchedEffect(lazyListState.isScrollInProgress) {
@@ -308,8 +305,8 @@ fun PlayerQueue(
                 }
             }
 
-            LaunchedEffect(timelineItems) {
-                if (!reorderableLazyListState.isAnyItemDragging) {
+            LaunchedEffect(timelineItems, activeDeleteAnimations) {
+                if (!reorderableLazyListState.isAnyItemDragging && activeDeleteAnimations == 0) {
                     cacheMediaItems = timelineItems
                 }
             }
@@ -331,22 +328,25 @@ fun PlayerQueue(
 
             val isQueueEmpty = (timeline?.windowCount ?: 0) == 0 || cacheMediaItems.isEmpty()
             val queueKeys = remember(cacheMediaItems) {
-                val totalCounts = mutableMapOf<String, Int>()
+                val size = cacheMediaItems.size
+                val totalCounts = HashMap<String, Int>(size)
                 for (item in cacheMediaItems) {
                     totalCounts[item.mediaId] = (totalCounts[item.mediaId] ?: 0) + 1
                 }
-                val seenCounts = mutableMapOf<String, Int>()
-                cacheMediaItems.mapIndexed { index, item ->
+                val seenCounts = HashMap<String, Int>()
+                val keys = ArrayList<String>(size)
+                for (item in cacheMediaItems) {
                     val id = item.mediaId
                     val count = totalCounts.getValue(id)
                     if (count == 1) {
-                        id
+                        keys.add(id)
                     } else {
                         val n = (seenCounts[id] ?: 0) + 1
                         seenCounts[id] = n
-                        "$id#$n"
+                        keys.add("$id#$n")
                     }
                 }
+                keys
             }
 
             if (isQueueEmpty) {
@@ -369,7 +369,9 @@ fun PlayerQueue(
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                     state = lazyListState,
                     contentPadding = WindowInsets.navigationBars.asPaddingValues()
                 ) {
@@ -434,6 +436,7 @@ fun PlayerQueue(
                             if (!isDeleting) {
                                 isDeleting = true
                                 isThresholdReached = true
+                                activeDeleteAnimations++
                                 ViewCompat.performHapticFeedback(
                                     view,
                                     HapticFeedbackConstantsCompat.GESTURE_END
@@ -441,26 +444,30 @@ fun PlayerQueue(
                                 @Suppress("DEPRECATION")
                                 view.announceForAccessibility(removedAnnouncement)
                                 coroutineScope.launch {
-                                    val targetOffset = calculateQueueSwipeFlyoutOffsetPx(
-                                        itemWidthPx = itemWidthPx,
-                                        extraPx = flyoutExtraPx
-                                    )
-                                    val flyoutSpec = tween<Float>(
-                                        durationMillis = QUEUE_SWIPE_ANIMATION_DURATION_MS,
-                                        easing = QueueSwipeDismissEasing
-                                    )
-                                    coroutineScope {
-                                        launch { offsetX.animateTo(targetOffset, flyoutSpec) }
-                                        launch { itemAlpha.animateTo(0f, flyoutSpec) }
-                                    }
-                                    heightFraction.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = tween(
+                                    try {
+                                        val targetOffset = calculateQueueSwipeFlyoutOffsetPx(
+                                            itemWidthPx = itemWidthPx,
+                                            extraPx = flyoutExtraPx
+                                        )
+                                        val flyoutSpec = tween<Float>(
                                             durationMillis = QUEUE_SWIPE_ANIMATION_DURATION_MS,
                                             easing = QueueSwipeDismissEasing
                                         )
-                                    )
-                                    performDelete()
+                                        coroutineScope {
+                                            launch { offsetX.animateTo(targetOffset, flyoutSpec) }
+                                            launch { itemAlpha.animateTo(0f, flyoutSpec) }
+                                        }
+                                        heightFraction.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = tween(
+                                                durationMillis = QUEUE_SWIPE_ANIMATION_DURATION_MS,
+                                                easing = QueueSwipeDismissEasing
+                                            )
+                                        )
+                                        performDelete()
+                                    } finally {
+                                        activeDeleteAnimations = (activeDeleteAnimations - 1).coerceAtLeast(0)
+                                    }
                                 }
                             }
                         }

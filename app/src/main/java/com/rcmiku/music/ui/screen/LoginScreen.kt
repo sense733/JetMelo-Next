@@ -49,6 +49,7 @@ fun LoginScreen(
 
     var ncmCookie by rememberPreference(ncmCookieKey, "")
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var loginCompleted by remember { mutableStateOf(false) }
 
     BackHandler(enabled = webView?.canGoBack() == true) {
         webView?.goBack()
@@ -99,10 +100,12 @@ fun LoginScreen(
                                 val isWhitelistedHost = uri != null && uri.scheme == "https" &&
                                     (uri.host == "music.163.com" || uri.host == "y.music.163.com")
                                 if (isWhitelistedHost && uri?.path?.startsWith("/m") == true) {
+                                    if (loginCompleted) return
                                     val cookie = CookieManager.getInstance().getCookie(url) ?: return
                                     val parsedCookie = parseCookieString(cookie)
                                     val hasSession = parsedCookie.containsKey("MUSIC_U") || parsedCookie.containsKey("MUSIC_A")
                                     if (!hasSession) return
+                                    loginCompleted = true
 
                                     val allowedAuthKeys = setOf(
                                         "MUSIC_U", "MUSIC_A", "__csrf", "__remember_me"

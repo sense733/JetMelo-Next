@@ -96,8 +96,8 @@ fun ProgramRadioScreen(
             )
         }
     ) { padding ->
-        if (radioInfo != null) {
-            val currentRadioInfo = radioInfo!!
+        val currentRadioInfo = radioInfo
+        if (currentRadioInfo != null) {
             LazyColumn(
                 contentPadding = PaddingValues(
                     top = padding.calculateTopPadding(),

@@ -73,8 +73,6 @@ import com.rcmiku.ncmapi.model.AccountVipTier
 import android.util.Log
 import androidx.compose.runtime.derivedStateOf
 import com.rcmiku.ncmapi.api.account.AccountApi
-import com.rcmiku.ncmapi.utils.CookieProvider
-import com.rcmiku.ncmapi.utils.json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -114,7 +112,6 @@ fun MainScreen() {
     val currentMediaItem = playerState?.currentMediaItem
     val currentMediaId = currentMediaItem?.mediaId
     var currentPlayMediaId by rememberPreference(currentPlayMediaIdKey, 0)
-    val isPlaying = playerState?.isPlaying == true
 
     val artworkUri = currentMediaItem?.mediaMetadata?.artworkUri ?: playerState?.mediaMetadata?.artworkUri
     val fallbackDominant = MaterialTheme.colorScheme.surfaceContainer
@@ -188,7 +185,6 @@ fun MainScreen() {
         withContext(Dispatchers.IO) {
             try {
                 if (ncmCookie.isNotEmpty()) {
-                    CookieProvider.init(json.decodeFromString(ncmCookie))
                     val accountInfo = AccountApi.account().getOrNull()
                     accountInfo?.profile?.userId?.let {
                         userId = it

@@ -8,10 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -26,6 +27,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,6 +60,9 @@ fun SongListBottomSheet(
     val sheetState = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
     var playlistResponse by remember { mutableStateOf<UserPlaylistV1Response?>(null) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var retryTrigger by remember { mutableIntStateOf(0) }
+    var isSubmitting by remember { mutableStateOf(false) }
     val userId by rememberPreference(userIdKey, 0L)
     val selectedPlaylistId = remember { mutableStateOf<Long?>(null) }
     val selectedRemovePlaylistId = remember { mutableStateOf<Long?>(null) }
@@ -65,14 +70,21 @@ fun SongListBottomSheet(
     var removeSong by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
 
-    LaunchedEffect(song, openBottomSheet, userId) {
+    LaunchedEffect(song, openBottomSheet, userId, retryTrigger) {
         if (openBottomSheet && song != null && userId != 0L) {
+            loadFailed = false
             AccountApi.userPlaylistV1(userId = userId, trackIds = listOf(song.id))
                 .onSuccess {
                     playlistResponse = it
+                    loadFailed = false
+                }
+                .onFailure {
+                    loadFailed = true
                 }
         } else if (!openBottomSheet) {
             playlistResponse = null
+            loadFailed = false
+            isSubmitting = false
             selectedPlaylistId.value = null
             selectedRemovePlaylistId.value = null
             pendingRemoveName = null
@@ -108,6 +120,24 @@ fun SongListBottomSheet(
                             )
                         }
                     }
+                    loadFailed -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = stringResource(R.string.operation_failed),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(onClick = { retryTrigger++ }) {
+                                Text(text = stringResource(R.string.retry))
+                            }
+                        }
+                    }
                     playlistResponse == null -> {
                         Box(
                             modifier = Modifier
@@ -137,7 +167,7 @@ fun SongListBottomSheet(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(playlist, key = { it.id }) { item ->
+                            itemsIndexed(playlist, key = { index, item -> "${item.id}_$index" }) { _, item ->
                                 val isSelected = selectedPlaylistId.value == item.id
                                 Card(
                                     modifier = Modifier
@@ -202,36 +232,42 @@ fun SongListBottomSheet(
 
                                     Button(
                                         onClick = {
-                                            scope.launch {
-                                                val selectedId = selectedPlaylistId.value
-                                                val songId = song?.id
-                                                if (selectedId != null && songId != null) {
-                                                    PlaylistApi.playlistTracksManipulate(
-                                                        op = "add",
-                                                        pid = selectedId,
-                                                        trackIds = listOf(songId)
-                                                    ).onSuccess {
-                                                        EntryPointAccessors.fromApplication(
-                                                            context.applicationContext,
-                                                            RepositoryEntryPoint::class.java
-                                                        ).playlistRepository().invalidate(selectedId)
-                                                        Toast.makeText(
-                                                            context,
-                                                            context.getText(R.string.add_success),
-                                                            Toast.LENGTH_LONG
-                                                        ).show()
-                                                    }.onFailure {
-                                                        Toast.makeText(
-                                                            context,
-                                                            context.getText(R.string.add_fail),
-                                                            Toast.LENGTH_LONG
-                                                        ).show()
+                                            if (isSubmitting) return@Button
+                                            val selectedId = selectedPlaylistId.value
+                                            val songId = song?.id
+                                            if (selectedId != null && songId != null) {
+                                                isSubmitting = true
+                                                scope.launch {
+                                                    try {
+                                                        PlaylistApi.playlistTracksManipulate(
+                                                            op = "add",
+                                                            pid = selectedId,
+                                                            trackIds = listOf(songId)
+                                                        ).onSuccess {
+                                                            EntryPointAccessors.fromApplication(
+                                                                context.applicationContext,
+                                                                RepositoryEntryPoint::class.java
+                                                            ).playlistRepository().invalidate(selectedId)
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getText(R.string.add_success),
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }.onFailure {
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getText(R.string.add_fail),
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
+                                                        onDismiss()
+                                                    } finally {
+                                                        isSubmitting = false
                                                     }
-                                                    onDismiss()
                                                 }
                                             }
                                         },
-                                        enabled = selectedPlaylistId.value != null,
+                                        enabled = selectedPlaylistId.value != null && !isSubmitting,
                                     ) {
                                         Text(text = stringResource(R.string.confirm))
                                     }

@@ -138,24 +138,26 @@ fun WavySliderTrack(
                 wavePath.rewind()
                 wavePath.moveTo(0f, centerY)
 
-                val stepPx = with(density) { 2.dp.toPx() }.coerceAtLeast(2f)
-                val phaseRad = phaseProgress * 2f * PI.toFloat()
+                val stepPx = with(density) { 3.dp.toPx() }.coerceAtLeast(3f)
+                val twoPi = 2f * PI.toFloat()
+                val halfPi = PI.toFloat() / 2f
+                val phaseRad = phaseProgress * twoPi
+                val freq = twoPi / waveLengthPx
                 val taperDistance = (waveLengthPx / 2f).coerceAtMost(progressX / 2f)
+                val endTaperStart = progressX - taperDistance
 
                 var currentX = 0f
                 while (currentX < progressX) {
                     currentX = (currentX + stepPx).coerceAtMost(progressX)
 
-                    val taperFactor = if (taperDistance > 0f) {
-                        val startFactor = (currentX / taperDistance).coerceIn(0f, 1f)
-                        val endFactor = ((progressX - currentX) / taperDistance).coerceIn(0f, 1f)
-                        (sin(startFactor * (PI.toFloat() / 2f)) * sin(endFactor * (PI.toFloat() / 2f)))
-                    } else {
-                        0f
+                    val taperFactor = when {
+                        taperDistance <= 0f -> 0f
+                        currentX < taperDistance -> sin((currentX / taperDistance) * halfPi)
+                        currentX > endTaperStart -> sin(((progressX - currentX) / taperDistance) * halfPi)
+                        else -> 1f
                     }
 
-                    val angle = (2f * PI.toFloat() * currentX / waveLengthPx) - phaseRad
-                    val y = centerY + currentAmplitude * taperFactor * sin(angle)
+                    val y = centerY + currentAmplitude * taperFactor * sin(freq * currentX - phaseRad)
                     wavePath.lineTo(currentX, y)
                 }
 
