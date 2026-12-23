@@ -7,23 +7,17 @@
     <string name="search">搜索</string>
     <string name="settings">设置</string>
     <string name="recommend_songs">每日推荐</string>
-    <string name="recommend_playlist">推荐歌单</string>
     <string name="top_list">排行榜</string>
-    <string name="newest_album">最新专辑</string>
     <string name="more">更多</string>
-    <string name="dev">开发者</string>
     <string name="version">版本</string>
     <string name="original_author">原作者</string>
     <string name="maintainer">维护者</string>
     <string name="source_code">源代码</string>
     <string name="basic_settings">基础</string>
     <string name="about">关于</string>
-    <string name="playlist">歌单</string>
     <string name="play">播放</string>
     <string name="play_all">播放全部</string>
     <string name="favorite">收藏</string>
-    <string name="library_add">收藏</string>
-    <string name="personalized_playlist">专属歌单</string>
     <string name="album">专辑</string>
     <string name="playlists">歌单</string>
     <string name="song">歌曲</string>
@@ -31,19 +25,13 @@
     <string name="artist">歌手</string>
     <string name="total_play_count">%s次播放</string>
     <string name="voice_count">%d个声音</string>
-    <string name="shuffle_on">随机播放已开启</string>
-    <string name="shuffle_off">随机播放已关闭</string>
     <string name="newest_album_week">本周新碟</string>
     <string name="newest_album_month">本月新碟</string>
-    <string name="high_quality_playlist">精品歌单</string>
     <string name="level">LV.%d</string>
     <string name="favorite_music">我喜欢的音乐</string>
     <string name="create_playlist">创建的歌单</string>
     <string name="my_album">收藏的专辑</string>
-    <string name="created_playlist">创建的歌单</string>
     <string name="favorite_album">收藏的专辑</string>
-    <string name="favorite_playlist">收藏的歌单</string>
-    <string name="mine">我的</string>
     <string name="collect_playlist">收藏的歌单</string>
     <string name="now_playing">正在播放</string>
     <string name="playing_list">播放列表</string>
@@ -58,7 +46,6 @@
     <string name="play_count">%d次</string>
     <string name="artist_info">艺人简介</string>
     <string name="album_size">%d首</string>
-    <string name="library_add_check">已收藏</string>
     <string name="cancel">取消</string>
     <string name="sleep_timer">睡眠定时</string>
     <string name="remaining_time">剩余时间：</string>
@@ -67,14 +54,11 @@
     <string name="confirm">确定</string>
     <string name="sleep_timer_cancel">取消睡眠定时</string>
     <string name="audio_quality">音质</string>
-    <string name="jymaster">超清母带 (SVIP)</string>
     <string name="sky">沉浸环绕声 (SVIP)</string>
-    <string name="jyeffect">高清臻音 (VIP)</string>
     <string name="hi_res">高解析无损 (VIP)</string>
     <string name="lossless">无损 (VIP)</string>
     <string name="exhigh">极高</string>
     <string name="higer">高</string>
-    <string name="higher">高</string>
     <string name="standard">标准</string>
     <string name="auto_skip">跳过加载失败歌曲</string>
     <string name="allow_mix_with_other_apps">允许与其他应用同时播放</string>
@@ -96,8 +80,6 @@
     <string name="greeting_morning">早上好</string>
     <string name="greeting_afternoon">下午好</string>
     <string name="greeting_evening">晚上好</string>
-    <string name="featured_today">今日精选</string>
-    <string name="daily_recommend_subtitle">开启专属音乐旅程 • 共 %d 首歌曲</string>
     <string name="search_placeholder">搜索歌曲、专辑或艺术家</string>
     <string name="view_all">查看全部</string>
     <string name="login_prompt">点击登录网易云音乐账号</string>
@@ -111,7 +93,6 @@
     <string name="theme_dark">深色模式</string>
     <string name="dynamic_color">动态色彩</string>
     <string name="dynamic_color_subtitle">基于系统壁纸生成动态主题色 (Android 12+)</string>
-    <string name="delete_track_failed">移除歌曲失败，已恢复</string>
     <string name="delete">删除</string>
     <string name="remove_from_playing_list">从播放列表移除</string>
     <string name="removed_from_playing_list_announcement">已从播放列表移除 %s</string>
@@ -119,7 +100,6 @@
     <string name="clear_all">清除全部</string>
     <string name="hot_searches">热门搜索</string>
     <string name="clear">清除</string>
-    <string name="suggest_keywords">关键词</string>
     <string name="operation_failed">操作失败</string>
     <string name="check_update">检查更新</string>
     <string name="check_update_subtitle">点击检查是否有新版本</string>
@@ -143,21 +123,7 @@
     <string name="clear_song_cache">清除歌曲缓存</string>
     <string name="clear_song_cache_subtitle">已占用 %s</string>
     <string name="clear_song_cache_confirm">确定清除所有已缓存的歌曲音频与歌词吗？</string>
-    <string name="search_short_placeholder">搜索…</string>
-    <string name="open_full_search">进入搜索页</string>
     <string name="search_empty_title">暂无搜索结果</string>
     <string name="search_empty_subtitle">换个关键词试试看</string>
-    <string name="search_collapsed">搜索栏已收起</string>
-    <string name="search_expanded">搜索栏已展开</string>
-    <string name="back">返回</string>
     <string name="insert_query">填入搜索框</string>
-
-    <plurals name="songs_count">
-        <item quantity="one">%d 首歌曲</item>
-        <item quantity="other">%d 首歌曲</item>
-    </plurals>
-    <plurals name="tracks_count">
-        <item quantity="one">%d 首</item>
-        <item quantity="other">%d 首</item>
-    </plurals>
 </resources>

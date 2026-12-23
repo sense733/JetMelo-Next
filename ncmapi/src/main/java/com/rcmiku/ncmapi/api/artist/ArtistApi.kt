@@ -1,7 +1,6 @@
 package com.rcmiku.ncmapi.api.artist
 
 import com.rcmiku.ncmapi.model.ArtistAlbumResponse
-import com.rcmiku.ncmapi.model.ArtistDescResponse
 import com.rcmiku.ncmapi.model.ArtistHeadInfoResponse
 import com.rcmiku.ncmapi.model.ArtistTopSong
 import com.rcmiku.ncmapi.utils.HttpManager
@@ -21,17 +20,6 @@ object ArtistApi {
                 crypto = HttpManager.CryptoType.EAPI
             )
             json.decodeFromString(ArtistHeadInfoResponse.serializer(), body)
-        }
-    }
-
-    suspend fun artistDesc(id: Long): Result<ArtistDescResponse> {
-        return runCatching {
-            val body = HttpManager.request(
-                url = "/api/artist/introduction",
-                data = mapOf("id" to id.toString()),
-                crypto = HttpManager.CryptoType.WEAPI
-            )
-            json.decodeFromString(ArtistDescResponse.serializer(), body)
         }
     }
     

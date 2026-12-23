@@ -163,17 +163,6 @@ data class CloudSong(
 )
 
 @Serializable
-data class PrivateCloud(
-    val id: Long = 0,
-    val userId: Long = 0,
-    val songId: Long = 0,
-    val fileName: String = "",
-    val fileSize: Long = 0,
-    val addTime: Long = 0,
-    val bitrate: Int = 0
-)
-
-@Serializable
 data class Radio(
     val id: Long,
     val name: String,
@@ -638,13 +627,6 @@ data class UserLevelData(
 @Serializable
 data class UserLevel(
     val data: UserLevelData = UserLevelData()
-)
-
-@Serializable
-data class Account(
-    val id: Long = 0,
-    val userName: String? = null,
-    val vipType: Int = 0
 )
 
 @Serializable

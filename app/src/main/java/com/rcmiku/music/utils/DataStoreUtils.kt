@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -176,23 +175,6 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
             override fun component2(): (T) -> Unit = { value = it }
         }
     }
-}
-
-@Composable
-fun <T> collectPreference(
-    key: Preferences.Key<T>,
-    defaultValue: T,
-): State<T> {
-    val context = LocalContext.current
-    return remember(key, context) {
-        context.dataStore.data
-            .catch { e ->
-                Log.e("DataStoreUtils", "Failed to collect preference ${key.name}", e)
-                emit(emptyPreferences())
-            }
-            .map { it[key] ?: defaultValue }
-            .distinctUntilChanged()
-    }.collectAsState(initial = defaultValue)
 }
 
 suspend fun <T> Context.setPreference(key: Preferences.Key<T>, value: T): Result<Preferences> {
