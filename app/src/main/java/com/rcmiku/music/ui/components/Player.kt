@@ -196,7 +196,9 @@ fun Player(
     onArtworkPositioned: ((Rect) -> Unit)? = null,
     onSheetOpenChange: (Boolean) -> Unit = {},
     dismissSheets: Boolean = false,
-    onSheetsDismissed: () -> Unit = {}
+    onSheetsDismissed: () -> Unit = {},
+    showTopBar: Boolean = true,
+    openPlayerMenuRequestId: Int = 0
 ) {
     val playerState = LocalPlayerState.current
     val mediaController = LocalPlayerController.current.controller
@@ -233,6 +235,12 @@ fun Player(
         }
     }
 
+    LaunchedEffect(openPlayerMenuRequestId) {
+        if (openPlayerMenuRequestId > 0) {
+            openPlayerBottomSheet = true
+        }
+    }
+
     LaunchedEffect(openBottomSheet, openPlayerBottomSheet) {
         onSheetOpenChange(openBottomSheet || openPlayerBottomSheet)
     }
@@ -264,39 +272,47 @@ fun Player(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 16.dp)
-                    .graphicsLayer {
-                        alpha = controlsAlpha
-                        translationY = (-10.dp * (1f - controlsAlpha)).toPx()
-                    },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBackPressed,
-                    modifier = Modifier.size(width = 56.dp, height = 56.dp)
+            if (showTopBar) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .padding(horizontal = 12.dp)
+                        .graphicsLayer {
+                            alpha = controlsAlpha
+                            translationY = (-10.dp * (1f - controlsAlpha)).toPx()
+                        },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = ChevronDown,
-                        contentDescription = null,
-                        tint = contentColors.primaryContent
-                    )
-                }
+                    IconButton(
+                        onClick = onBackPressed,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = ChevronDown,
+                            contentDescription = null,
+                            tint = contentColors.primaryContent
+                        )
+                    }
 
-                IconButton(
-                    onClick = { openPlayerBottomSheet = true },
-                    modifier = Modifier.size(width = 56.dp, height = 56.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = null,
-                        tint = contentColors.primaryContent
-                    )
+                    IconButton(
+                        onClick = { openPlayerBottomSheet = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = null,
+                            tint = contentColors.primaryContent
+                        )
+                    }
                 }
+            } else {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                )
             }
 
             BoxWithConstraints(

@@ -270,6 +270,7 @@ fun Lyric(
     mediaMetadata: MediaMetadata,
     onBackPressed: () -> Unit = {},
     showBackground: Boolean = true,
+    showBackButton: Boolean = true,
     isLyricActive: Boolean = true,
     lyricViewModel: LyricViewModel = hiltViewModel()
 ) {
@@ -426,14 +427,22 @@ fun Lyric(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .height(60.dp)
+                    .padding(horizontal = 12.dp)
             ) {
-                IconButton(onClick = onBackPressed) {
-                    Icon(
-                        imageVector = ChevronDown,
-                        contentDescription = "返回",
-                        tint = contentColors.primaryContent
-                    )
+                if (showBackButton) {
+                    IconButton(
+                        onClick = onBackPressed,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = ChevronDown,
+                            contentDescription = "返回",
+                            tint = contentColors.primaryContent
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.size(48.dp))
                 }
 
                 Row(

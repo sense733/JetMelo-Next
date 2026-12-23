@@ -49,6 +49,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,9 +111,15 @@ import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.constants.MiniPlayerHeight
 import com.rcmiku.music.ui.components.Lyric
 import com.rcmiku.music.ui.components.MiniPlayerControls
+import com.rcmiku.music.ui.components.PlayModeToggleButton
 import com.rcmiku.music.ui.components.Player
 import com.rcmiku.music.ui.components.PlayerQueue
+import com.rcmiku.music.ui.components.applyPlayMode
+import com.rcmiku.music.ui.components.resolvePlayMode
 import com.rcmiku.music.ui.design.ImmersiveBackground
+import com.rcmiku.music.ui.design.LocalArtworkColors
+import com.rcmiku.music.ui.design.rememberPlayerContentColors
+import com.rcmiku.music.ui.icons.ChevronDown
 import com.rcmiku.music.ui.theme.JetMeloShapes
 import com.rcmiku.music.ui.theme.rememberDeviceCornerRadius
 import com.rcmiku.music.viewModel.LyricViewModel
@@ -162,21 +174,28 @@ fun PlayerTransform(
         mutableIntStateOf(FULL_PLAYER)
     }
 
+    var isSheetOpen by remember { mutableStateOf(false) }
+    var dismissSheetsRequested by remember { mutableStateOf(false) }
+    var playerMenuRequestId by remember { mutableIntStateOf(0) }
+    var isQueueAnchorReady by remember { mutableStateOf(true) }
+    var measuredQueueRowHeightPx by remember { mutableFloatStateOf(0f) }
+
     var lastViewSwitchTime by remember { mutableLongStateOf(0L) }
     val safeSwitchView: (Int) -> Unit = { target ->
         val now = SystemClock.uptimeMillis()
         if (now - lastViewSwitchTime > 400L && currentView != target) {
+            if (target == PLAY_QUEUE) {
+                isQueueAnchorReady = true
+            }
             lastViewSwitchTime = now
             currentView = target
         }
     }
 
-    var isSheetOpen by remember { mutableStateOf(false) }
-    var dismissSheetsRequested by remember { mutableStateOf(false) }
-
     LaunchedEffect(isExpanded) {
         if (!isExpanded) {
             currentView = FULL_PLAYER
+            isQueueAnchorReady = true
         }
     }
 
@@ -270,7 +289,7 @@ fun PlayerTransform(
             val horizontalPaddingPx = with(density) { 40.dp.toPx() }
             val availableWidthPx = screenWidthPx - horizontalPaddingPx
             val fullWidthPx = availableWidthPx * 0.88f
-            val topBarHeightPx = with(density) { 56.dp.toPx() }
+            val topBarHeightPx = with(density) { 60.dp.toPx() }
             val bottomControlsHeightPx = with(density) { 286.dp.toPx() }
             val boxVerticalPaddingPx = with(density) { 24.dp.toPx() }
 
@@ -458,6 +477,62 @@ fun PlayerTransform(
                         if (view == PLAY_QUEUE) 1f else 0f
                     }
 
+                    val queueHeaderRevealState = subViewTransition.animateFloat(
+                        transitionSpec = {
+                            if (targetState == PLAY_QUEUE) {
+                                tween(
+                                    delayMillis = 40,
+                                    durationMillis = DURATION_ENTER,
+                                    easing = EmphasizedDecelerateEasing
+                                )
+                            } else {
+                                tween(
+                                    durationMillis = DURATION_EXIT_SHORT,
+                                    easing = EmphasizedAccelerateEasing
+                                )
+                            }
+                        },
+                        label = "player_queue_header_reveal"
+                    ) { view ->
+                        if (view == PLAY_QUEUE) 1f else 0f
+                    }
+
+                    val moreActionAlphaState = subViewTransition.animateFloat(
+                        transitionSpec = {
+                            tween(
+                                durationMillis = if (targetState == FULL_PLAYER) DURATION_ENTER else DURATION_EXIT_SHORT,
+                                easing = if (targetState == FULL_PLAYER) EmphasizedDecelerateEasing else EmphasizedAccelerateEasing
+                            )
+                        },
+                        label = "player_top_right_more_alpha"
+                    ) { view ->
+                        if (view == FULL_PLAYER) 1f else 0f
+                    }
+
+                    val artworkColors = LocalArtworkColors.current
+                    val topBarContentColors = rememberPlayerContentColors(artworkColors)
+                    val playMode = resolvePlayMode(
+                        repeatMode = playerState?.repeatMode ?: 0,
+                        shuffleModeEnabled = playerState?.shuffleModeEnabled == true
+                    )
+
+                    val isSubViewTransitioningProvider: () -> Boolean = remember(subViewTransition) {
+                        {
+                            subViewTransition.currentState != subViewTransition.targetState ||
+                                this@SharedTransitionLayout.isTransitionActive
+                        }
+                    }
+
+                    val defaultSharedConfig = remember { SharedContentConfig() }
+                    val queueSharedConfig = remember {
+                        object : SharedTransitionScope.SharedContentConfig {
+                            override val SharedTransitionScope.SharedContentState.isEnabled: Boolean
+                                get() = isQueueAnchorReady
+
+                            override val shouldKeepEnabledForOngoingAnimation: Boolean = true
+                        }
+                    }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         subViewTransition.AnimatedContent(
                             contentKey = { it },
@@ -493,8 +568,17 @@ fun PlayerTransform(
                             },
                             modifier = Modifier.fillMaxSize()
                         ) { targetView ->
+                            val sharedConfig = if (targetView == PLAY_QUEUE) {
+                                queueSharedConfig
+                            } else {
+                                defaultSharedConfig
+                            }
+
                             val sharedImageModifier = Modifier.sharedElement(
-                                sharedContentState = rememberSharedContentState(key = coverKey),
+                                sharedContentState = rememberSharedContentState(
+                                    key = coverKey,
+                                    config = sharedConfig
+                                ),
                                 animatedVisibilityScope = this,
                                 placeholderSize = if (targetView == LYRIC_VIEW) {
                                     SharedTransitionScope.PlaceholderSize.AnimatedSize
@@ -505,13 +589,19 @@ fun PlayerTransform(
                             )
 
                             val sharedTitleModifier = Modifier.sharedBounds(
-                                sharedContentState = rememberSharedContentState(key = titleKey),
+                                sharedContentState = rememberSharedContentState(
+                                    key = titleKey,
+                                    config = sharedConfig
+                                ),
                                 animatedVisibilityScope = this,
                                 boundsTransform = AlbumArtBoundsTransform
                             )
 
                             val sharedArtistModifier = Modifier.sharedBounds(
-                                sharedContentState = rememberSharedContentState(key = artistKey),
+                                sharedContentState = rememberSharedContentState(
+                                    key = artistKey,
+                                    config = sharedConfig
+                                ),
                                 animatedVisibilityScope = this,
                                 boundsTransform = AlbumArtBoundsTransform
                             )
@@ -549,7 +639,9 @@ fun PlayerTransform(
                                         },
                                         onSheetOpenChange = { isSheetOpen = it },
                                         dismissSheets = dismissSheetsRequested,
-                                        onSheetsDismissed = { dismissSheetsRequested = false }
+                                        onSheetsDismissed = { dismissSheetsRequested = false },
+                                        showTopBar = false,
+                                        openPlayerMenuRequestId = playerMenuRequestId
                                     )
                                 }
                                 PLAY_QUEUE -> {
@@ -558,7 +650,22 @@ fun PlayerTransform(
                                         imageModifier = sharedImageModifier,
                                         titleModifier = sharedTitleModifier,
                                         artistModifier = sharedArtistModifier,
+                                        isExitingToFullPlayer = subViewTransition.targetState != PLAY_QUEUE,
+                                        isTransitioningProvider = isSubViewTransitioningProvider,
+                                        estimatedRowHeightPx = measuredQueueRowHeightPx,
+                                        onRowHeightMeasured = { heightPx ->
+                                            if (kotlin.math.abs(measuredQueueRowHeightPx - heightPx) > 1f) {
+                                                measuredQueueRowHeightPx = heightPx
+                                            }
+                                        },
+                                        onAnchorReadyChanged = { ready ->
+                                            if (isQueueAnchorReady != ready) {
+                                                isQueueAnchorReady = ready
+                                            }
+                                        },
                                         indicatorAlphaProvider = { queueIndicatorAlphaState.value },
+                                        headerRevealProgressProvider = { queueHeaderRevealState.value },
+                                        showTopBarControls = false,
                                         onBackPressed = { safeSwitchView(FULL_PLAYER) },
                                         showBackground = false,
                                         modifier = Modifier.fillMaxSize()
@@ -572,10 +679,96 @@ fun PlayerTransform(
                                         artistModifier = sharedArtistModifier,
                                         onBackPressed = { safeSwitchView(FULL_PLAYER) },
                                         showBackground = false,
+                                        showBackButton = false,
                                         isLyricActive = isExpanded && !isCollapsed && currentView == LYRIC_VIEW,
                                         lyricViewModel = lyricViewModel,
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                }
+                            }
+                        }
+
+                        // Persistent top bar controls across FULL_PLAYER, PLAY_QUEUE, and LYRIC_VIEW
+                        // so the back chevron never blinks during subview fades.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .height(60.dp)
+                                .padding(horizontal = 12.dp)
+                                .align(Alignment.TopStart),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (currentView == FULL_PLAYER) {
+                                        onBackPressed()
+                                    } else {
+                                        safeSwitchView(FULL_PLAYER)
+                                    }
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = ChevronDown,
+                                    contentDescription = null,
+                                    tint = topBarContentColors.primaryContent
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier.size(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val moreAlpha = moreActionAlphaState.value
+                                val queueAlpha = queueHeaderRevealState.value
+                                if (moreAlpha > 0.01f) {
+                                    IconButton(
+                                        onClick = { playerMenuRequestId++ },
+                                        enabled = currentView == FULL_PLAYER,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .graphicsLayer {
+                                                alpha = moreAlpha
+                                                val scale = 0.72f + 0.28f * moreAlpha
+                                                scaleX = scale
+                                                scaleY = scale
+                                                rotationZ = -45f * (1f - moreAlpha)
+                                            }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MoreVert,
+                                            contentDescription = null,
+                                            tint = topBarContentColors.primaryContent
+                                        )
+                                    }
+                                }
+                                if (queueAlpha > 0.01f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .graphicsLayer {
+                                                alpha = queueAlpha
+                                                val scale = 0.72f + 0.28f * queueAlpha
+                                                scaleX = scale
+                                                scaleY = scale
+                                                rotationZ = 45f * (1f - queueAlpha)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        PlayModeToggleButton(
+                                            playMode = playMode,
+                                            tint = topBarContentColors.secondaryContent,
+                                            rippleColor = topBarContentColors.accent,
+                                            onToggle = {
+                                                if (currentView == PLAY_QUEUE) {
+                                                    applyPlayMode(mediaController, it)
+                                                }
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

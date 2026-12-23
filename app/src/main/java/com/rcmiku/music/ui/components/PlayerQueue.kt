@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,12 +46,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -66,6 +74,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -98,13 +107,13 @@ import com.rcmiku.music.ui.theme.JetMeloShapes
 import com.rcmiku.music.utils.ImagePreloadUtil
 import com.rcmiku.music.utils.SongListUtil
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val QUEUE_SWIPE_DISMISS_THRESHOLD_FRACTION = 0.40f
@@ -158,17 +167,155 @@ internal fun calculateQueueSwipeFlyoutOffsetPx(
     }
 }
 
+private val QUEUE_TOP_BAR_HEIGHT = 60.dp
+private val DEFAULT_QUEUE_ROW_HEIGHT = 64.dp
+private val QUEUE_ITEM_ARTWORK_LEFT = 18.dp
+private val QUEUE_ITEM_ARTWORK_SIZE = 44.dp
+private val QUEUE_ITEM_TEXT_SPACING = 12.dp
+private val QUEUE_ITEM_HANDLE_WIDTH = 48.dp
+private val QUEUE_ITEM_END_PADDING = 12.dp
+private val QUEUE_ESTIMATED_TITLE_HEIGHT = 20.dp
+private val QUEUE_ESTIMATED_ARTIST_HEIGHT = 16.dp
+
+internal data class QueueAnchorRects(
+    val artwork: Rect,
+    val title: Rect,
+    val artist: Rect
+)
+
+internal fun resolveActiveQueueIndex(
+    mediaItemCount: Int,
+    mediaIdAt: (Int) -> String,
+    currentMediaId: String?,
+    currentIndex: Int?
+): Int {
+    if (mediaItemCount <= 0) return -1
+    if (currentIndex != null && currentIndex in 0 until mediaItemCount &&
+        (currentMediaId == null || mediaIdAt(currentIndex) == currentMediaId)
+    ) {
+        return currentIndex
+    }
+    if (currentMediaId == null) return -1
+    for (index in 0 until mediaItemCount) {
+        if (mediaIdAt(index) == currentMediaId) return index
+    }
+    return -1
+}
+
+internal fun estimateInitialQueueAnchorRects(
+    containerWidthPx: Float,
+    topBarHeightPx: Float,
+    rowHeightPx: Float,
+    activeIndex: Int,
+    initialFirstVisibleItemIndex: Int,
+    density: Density
+): QueueAnchorRects? {
+    if (activeIndex < 0 || containerWidthPx <= 0f || rowHeightPx <= 0f) return null
+    val visibleRowOffset = activeIndex - initialFirstVisibleItemIndex
+    if (visibleRowOffset < 0) return null
+    val rowTopPx = topBarHeightPx + visibleRowOffset * rowHeightPx
+    val artLeftPx = with(density) { QUEUE_ITEM_ARTWORK_LEFT.toPx() }
+    val artSizePx = with(density) { QUEUE_ITEM_ARTWORK_SIZE.toPx() }
+    val artTopPx = rowTopPx + (rowHeightPx - artSizePx) * 0.5f
+    val artRect = Rect(artLeftPx, artTopPx, artLeftPx + artSizePx, artTopPx + artSizePx)
+
+    val textLeftPx = artRect.right + with(density) { QUEUE_ITEM_TEXT_SPACING.toPx() }
+    val trailingReservedPx = with(density) { (QUEUE_ITEM_HANDLE_WIDTH + QUEUE_ITEM_END_PADDING).toPx() }
+    val textRightPx = (containerWidthPx - trailingReservedPx).coerceAtLeast(textLeftPx + 1f)
+    val titleHeightPx = with(density) { QUEUE_ESTIMATED_TITLE_HEIGHT.toPx() }
+    val artistHeightPx = with(density) { QUEUE_ESTIMATED_ARTIST_HEIGHT.toPx() }
+    val textTopPx = rowTopPx + (rowHeightPx - (titleHeightPx + artistHeightPx)) * 0.5f
+    return QueueAnchorRects(
+        artwork = artRect,
+        title = Rect(textLeftPx, textTopPx, textRightPx, textTopPx + titleHeightPx),
+        artist = Rect(textLeftPx, textTopPx + titleHeightPx, textRightPx, textTopPx + titleHeightPx + artistHeightPx)
+    )
+}
+
+internal fun isQueueRectVisibleInViewport(
+    rect: Rect,
+    viewportTopPx: Float,
+    viewportBottomPx: Float
+): Boolean {
+    if (rect.width <= 0f || rect.height <= 0f || viewportBottomPx <= viewportTopPx) return false
+    val centerY = (rect.top + rect.bottom) * 0.5f
+    return centerY in viewportTopPx..viewportBottomPx
+}
+
+internal fun shouldAutoScrollQueueToCurrentIndex(
+    currentIndex: Int?,
+    isScrollInProgress: Boolean,
+    elapsedSinceManualScrollMs: Long,
+    visibleIndices: List<Int>,
+    manualScrollCooldownMs: Long = 3000L
+): Boolean {
+    if (currentIndex == null || isScrollInProgress || elapsedSinceManualScrollMs <= manualScrollCooldownMs) {
+        return false
+    }
+    // Wait until the initial lazy layout has measured visible items so entry never overrides initialIndex.
+    if (visibleIndices.isEmpty()) return false
+    return currentIndex !in visibleIndices
+}
+
+private fun extractTimelineItems(timeline: Timeline?): List<MediaItem> {
+    if (timeline == null || timeline.windowCount <= 0) return emptyList()
+    val window = Timeline.Window()
+    return List(timeline.windowCount) { index ->
+        timeline.getWindow(index, window).mediaItem
+    }
+}
+
+private fun rectsDiffer(current: Rect?, candidate: Rect): Boolean =
+    current == null ||
+        abs(current.left - candidate.left) > 0.5f ||
+        abs(current.top - candidate.top) > 0.5f ||
+        abs(current.width - candidate.width) > 0.5f ||
+        abs(current.height - candidate.height) > 0.5f
+
+private class QueueAnchorState {
+    var artworkRect by mutableStateOf<Rect?>(null)
+    var titleRect by mutableStateOf<Rect?>(null)
+    var artistRect by mutableStateOf<Rect?>(null)
+    var isReady by mutableStateOf(true)
+}
+
+private fun Modifier.placeInRect(rectProvider: () -> Rect?): Modifier = this.layout { measurable, constraints ->
+    val rect = rectProvider()
+    if (rect == null || rect.width <= 0f || rect.height <= 0f) {
+        val placeable = measurable.measure(Constraints.fixed(0, 0))
+        layout(0, 0) {
+            placeable.place(0, 0)
+        }
+    } else {
+        val w = rect.width.roundToInt().coerceAtLeast(1)
+        val h = rect.height.roundToInt().coerceAtLeast(1)
+        val placeable = measurable.measure(Constraints.fixed(w, h))
+        val layoutW = if (constraints.hasBoundedWidth) constraints.maxWidth else w
+        val layoutH = if (constraints.hasBoundedHeight) constraints.maxHeight else h
+        layout(layoutW, layoutH) {
+            placeable.place(rect.left.roundToInt(), rect.top.roundToInt())
+        }
+    }
+}
+
 @Composable
 fun PlayerQueue(
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier,
     titleModifier: Modifier = Modifier,
     artistModifier: Modifier = Modifier,
+    isExitingToFullPlayer: Boolean = false,
+    isTransitioningProvider: () -> Boolean = { false },
+    estimatedRowHeightPx: Float = 0f,
+    onRowHeightMeasured: ((Float) -> Unit)? = null,
+    onAnchorReadyChanged: ((Boolean) -> Unit)? = null,
     indicatorAlpha: Float = 1f,
     indicatorAlphaProvider: (() -> Float)? = null,
     mediaMetadata: MediaMetadata,
     onBackPressed: () -> Unit = {},
     showBackground: Boolean = true,
+    showTopBarControls: Boolean = true,
+    headerRevealProgressProvider: (() -> Float)? = null,
 ) {
     val context = LocalContext.current
     val playerState = LocalPlayerState.current
@@ -180,72 +327,46 @@ fun PlayerQueue(
     val currentMediaId = playerState?.currentMediaItem?.mediaId
     val currentIndex = playerState?.mediaItemIndex
 
-    var timelineItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    LaunchedEffect(timeline) {
-        timelineItems = if (timeline != null && timeline.windowCount > 0) {
-            withContext(Dispatchers.Default) {
-                val window = Timeline.Window()
-                List(timeline.windowCount) {
-                    timeline.getWindow(it, window).mediaItem
-                }
-            }
-        } else {
-            emptyList()
-        }
-    }
-
-    var cacheMediaItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    val timelineItems = remember(timeline) { extractTimelineItems(timeline) }
+    var cacheMediaItems by remember { mutableStateOf(timelineItems) }
     val artworkColors = LocalArtworkColors.current
     val contentColors = rememberPlayerContentColors(artworkColors)
     val playMode = resolvePlayMode(repeatMode, shuffleMode)
 
     val queueContent: @Composable () -> Unit = {
-        Column(
+        var queueRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+        val density = LocalDensity.current
+        val topBarPx = with(density) { QUEUE_TOP_BAR_HEIGHT.toPx() }
+        val fallbackRowHeightPx = if (estimatedRowHeightPx > 0f) {
+            estimatedRowHeightPx
+        } else {
+            with(density) { DEFAULT_QUEUE_ROW_HEIGHT.toPx() }
+        }
+
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .onGloballyPositioned { coords ->
+                    queueRootCoords = coords
+                }
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                IconButton(onClick = onBackPressed) {
-                    Icon(
-                        imageVector = ChevronDown,
-                        contentDescription = null,
-                        tint = contentColors.primaryContent
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = stringResource(R.string.playing_list),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = contentColors.primaryContent,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = stringResource(R.string.song_size, timelineItems.size),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = contentColors.secondaryContent
-                    )
-                }
-
-                PlayModeToggleButton(
-                    playMode = playMode,
-                    tint = contentColors.secondaryContent,
-                    rippleColor = contentColors.accent,
-                    onToggle = { applyPlayMode(mediaController, it) }
+            val containerWidthPx = constraints.maxWidth.toFloat()
+            val view = LocalView.current
+            val activeIndex = remember(cacheMediaItems, currentMediaId, currentIndex) {
+                resolveActiveQueueIndex(
+                    mediaItemCount = cacheMediaItems.size,
+                    mediaIdAt = { cacheMediaItems[it].mediaId },
+                    currentMediaId = currentMediaId,
+                    currentIndex = currentIndex
                 )
             }
-
-            val view = LocalView.current
             val initialIndex = remember {
-                val idx = currentIndex ?: 0
+                val idx = when {
+                    activeIndex >= 0 -> activeIndex
+                    currentIndex != null && currentIndex >= 0 -> currentIndex
+                    else -> 0
+                }
                 (idx - 1).coerceAtLeast(0)
             }
             val lazyListState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
@@ -262,12 +383,16 @@ fun PlayerQueue(
             }
 
             LaunchedEffect(currentIndex) {
-                val now = System.currentTimeMillis()
-                if (currentIndex != null && !lazyListState.isScrollInProgress && now - lastManualScrollMs > 3000L) {
-                    val visibleIndices = lazyListState.layoutInfo.visibleItemsInfo.map { it.index }
-                    if (currentIndex !in visibleIndices) {
-                        lazyListState.animateScrollToItem(currentIndex)
-                    }
+                val targetIndex = currentIndex ?: return@LaunchedEffect
+                val visibleIndices = lazyListState.layoutInfo.visibleItemsInfo.map { it.index }
+                if (shouldAutoScrollQueueToCurrentIndex(
+                        currentIndex = targetIndex,
+                        isScrollInProgress = lazyListState.isScrollInProgress,
+                        elapsedSinceManualScrollMs = System.currentTimeMillis() - lastManualScrollMs,
+                        visibleIndices = visibleIndices
+                    )
+                ) {
+                    lazyListState.animateScrollToItem(targetIndex)
                 }
             }
 
@@ -349,38 +474,154 @@ fun PlayerQueue(
                 keys
             }
 
-            if (isQueueEmpty) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val emptyText = if (mediaController == null || !mediaController.isConnected) {
-                        "正在连接播放服务…"
+            val activeItemKey = queueKeys.getOrNull(activeIndex)
+            val anchorState = remember(activeItemKey) { QueueAnchorState() }
+            val estimatedAnchorRects = remember(
+                containerWidthPx,
+                topBarPx,
+                fallbackRowHeightPx,
+                activeIndex,
+                initialIndex,
+                density
+            ) {
+                estimateInitialQueueAnchorRects(
+                    containerWidthPx = containerWidthPx,
+                    topBarHeightPx = topBarPx,
+                    rowHeightPx = fallbackRowHeightPx,
+                    activeIndex = activeIndex,
+                    initialFirstVisibleItemIndex = initialIndex,
+                    density = density
+                )
+            }
+            val activeMediaMetadata = cacheMediaItems.getOrNull(activeIndex)?.mediaMetadata ?: mediaMetadata
+            val shouldShowAnchor: () -> Boolean = { isTransitioningProvider() && anchorState.isReady }
+
+            LaunchedEffect(lazyListState, activeItemKey, activeIndex, isQueueEmpty, topBarPx, isExitingToFullPlayer, anchorState) {
+                snapshotFlow {
+                    if (isQueueEmpty || activeIndex < 0 || activeItemKey == null) {
+                        false
                     } else {
-                        "播放队列为空"
+                        val visibleItems = lazyListState.layoutInfo.visibleItemsInfo
+                        if (visibleItems.isEmpty()) {
+                            true
+                        } else if (visibleItems.none { it.key == activeItemKey }) {
+                            false
+                        } else {
+                            val measuredArt = anchorState.artworkRect
+                            val viewportBottomPx = queueRootCoords?.size?.height?.toFloat() ?: 0f
+                            if (measuredArt != null && viewportBottomPx > topBarPx) {
+                                isQueueRectVisibleInViewport(measuredArt, topBarPx, viewportBottomPx)
+                            } else {
+                                true
+                            }
+                        }
                     }
-                    Text(
-                        text = emptyText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = contentColors.secondaryContent
-                    )
                 }
-            } else {
-                LazyColumn(
+                    .distinctUntilChanged()
+                    .collect { ready ->
+                        anchorState.isReady = ready
+                        if (!isExitingToFullPlayer) {
+                            onAnchorReadyChanged?.invoke(ready)
+                        }
+                    }
+            }
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    state = lazyListState,
-                    contentPadding = WindowInsets.navigationBars.asPaddingValues()
+                        .fillMaxWidth()
+                        .height(QUEUE_TOP_BAR_HEIGHT)
+                        .padding(horizontal = 12.dp)
                 ) {
+                    if (showTopBarControls) {
+                        IconButton(
+                            onClick = onBackPressed,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = ChevronDown,
+                                contentDescription = null,
+                                tint = contentColors.primaryContent
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.size(48.dp))
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer {
+                                val progress = (headerRevealProgressProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+                                alpha = progress
+                                translationX = (-14.dp).toPx() * (1f - progress)
+                                translationY = 4.dp.toPx() * (1f - progress)
+                                val scale = 0.96f + 0.04f * progress
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.playing_list),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = contentColors.primaryContent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.song_size, timelineItems.size),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = contentColors.secondaryContent
+                        )
+                    }
+
+                    if (showTopBarControls) {
+                        PlayModeToggleButton(
+                            playMode = playMode,
+                            tint = contentColors.secondaryContent,
+                            rippleColor = contentColors.accent,
+                            onToggle = { applyPlayMode(mediaController, it) },
+                            modifier = Modifier.size(48.dp)
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.size(48.dp))
+                    }
+                }
+
+                if (isQueueEmpty) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val emptyText = if (mediaController == null || !mediaController.isConnected) {
+                            "正在连接播放服务…"
+                        } else {
+                            "播放队列为空"
+                        }
+                        Text(
+                            text = emptyText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = contentColors.secondaryContent
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        state = lazyListState,
+                        contentPadding = WindowInsets.navigationBars.asPaddingValues()
+                    ) {
                     itemsIndexed(
                         cacheMediaItems,
                         key = { index, _ -> queueKeys[index] }
                     ) { index, mediaItem ->
                         val itemKey = queueKeys[index]
-                        val isCurrent = currentMediaId == mediaItem.mediaId
+                        val isCurrent = if (activeIndex >= 0) index == activeIndex else currentMediaId == mediaItem.mediaId
+                        val isSharedAnchorSource = index == activeIndex
                         val density = LocalDensity.current
                         val fallbackDeleteDistancePx = with(density) { 140.dp.toPx() }
                         val flyoutExtraPx = with(density) { QUEUE_SWIPE_FLYOUT_EXTRA_DP.dp.toPx() }
@@ -500,18 +741,27 @@ fun PlayerQueue(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clipToBounds()
-                                    .layout { measurable, constraints ->
-                                        val placeable = measurable.measure(constraints)
-                                        val fraction = heightFraction.value.coerceIn(0f, 1f)
-                                        val collapsedHeight = (placeable.height * fraction).roundToInt()
-                                        layout(placeable.width, collapsedHeight) {
-                                            if (collapsedHeight > 0) {
-                                                placeable.placeRelative(0, 0)
+                                    .then(
+                                        if (isDeleting) {
+                                            Modifier.layout { measurable, constraints ->
+                                                val placeable = measurable.measure(constraints)
+                                                val fraction = heightFraction.value.coerceIn(0f, 1f)
+                                                val collapsedHeight = (placeable.height * fraction).roundToInt()
+                                                layout(placeable.width, collapsedHeight) {
+                                                    if (collapsedHeight > 0) {
+                                                        placeable.placeRelative(0, 0)
+                                                    }
+                                                }
                                             }
+                                        } else {
+                                            Modifier
                                         }
-                                    }
+                                    )
                                     .onSizeChanged { size ->
                                         itemWidthPx = size.width.toFloat()
+                                        if (isSharedAnchorSource && size.height > 0) {
+                                            onRowHeightMeasured?.invoke(size.height.toFloat())
+                                        }
                                     }
                                     .pointerInput(itemKey) {
                                         val velocityTracker = VelocityTracker()
@@ -687,7 +937,35 @@ fun PlayerQueue(
                                             modifier = Modifier
                                                 .padding(vertical = 4.dp)
                                                 .size(44.dp)
-                                                .then(if (isCurrent) imageModifier else Modifier)
+                                                .then(
+                                                    if (isSharedAnchorSource) {
+                                                        Modifier
+                                                            .onGloballyPositioned { coords ->
+                                                                if (!isExitingToFullPlayer) {
+                                                                    val root = queueRootCoords
+                                                                    if (root != null && root.isAttached && coords.isAttached &&
+                                                                        coords.size.width > 0 && coords.size.height > 0
+                                                                    ) {
+                                                                        val pos = root.localPositionOf(coords, Offset.Zero)
+                                                                        val rect = Rect(
+                                                                            left = pos.x,
+                                                                            top = pos.y,
+                                                                            right = pos.x + coords.size.width,
+                                                                            bottom = pos.y + coords.size.height
+                                                                        )
+                                                                        if (rectsDiffer(anchorState.artworkRect, rect)) {
+                                                                            anchorState.artworkRect = rect
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                            .graphicsLayer {
+                                                                alpha = if (shouldShowAnchor()) 0f else 1f
+                                                            }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
                                                 .clip(AdaptiveArtworkShape)
                                         ) {
                                             val context = LocalContext.current
@@ -746,7 +1024,33 @@ fun PlayerQueue(
                                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = if (isCurrent) titleModifier else Modifier
+                                                modifier = if (isSharedAnchorSource) {
+                                                    Modifier
+                                                        .onGloballyPositioned { coords ->
+                                                            if (!isExitingToFullPlayer) {
+                                                                val root = queueRootCoords
+                                                                if (root != null && root.isAttached && coords.isAttached &&
+                                                                    coords.size.width > 0 && coords.size.height > 0
+                                                                ) {
+                                                                    val pos = root.localPositionOf(coords, Offset.Zero)
+                                                                    val rect = Rect(
+                                                                        left = pos.x,
+                                                                        top = pos.y,
+                                                                        right = pos.x + coords.size.width,
+                                                                        bottom = pos.y + coords.size.height
+                                                                    )
+                                                                    if (rectsDiffer(anchorState.titleRect, rect)) {
+                                                                        anchorState.titleRect = rect
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        .graphicsLayer {
+                                                            alpha = if (shouldShowAnchor()) 0f else 1f
+                                                        }
+                                                } else {
+                                                    Modifier
+                                                }
                                             )
                                             Text(
                                                 text = mediaItem.mediaMetadata.artist?.toString() ?: "",
@@ -757,7 +1061,33 @@ fun PlayerQueue(
                                                     contentColors.secondaryContent,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = if (isCurrent) artistModifier else Modifier
+                                                modifier = if (isSharedAnchorSource) {
+                                                    Modifier
+                                                        .onGloballyPositioned { coords ->
+                                                            if (!isExitingToFullPlayer) {
+                                                                val root = queueRootCoords
+                                                                if (root != null && root.isAttached && coords.isAttached &&
+                                                                    coords.size.width > 0 && coords.size.height > 0
+                                                                ) {
+                                                                    val pos = root.localPositionOf(coords, Offset.Zero)
+                                                                    val rect = Rect(
+                                                                        left = pos.x,
+                                                                        top = pos.y,
+                                                                        right = pos.x + coords.size.width,
+                                                                        bottom = pos.y + coords.size.height
+                                                                    )
+                                                                    if (rectsDiffer(anchorState.artistRect, rect)) {
+                                                                        anchorState.artistRect = rect
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        .graphicsLayer {
+                                                            alpha = if (shouldShowAnchor()) 0f else 1f
+                                                        }
+                                                } else {
+                                                    Modifier
+                                                }
                                             )
                                         }
 
@@ -792,6 +1122,104 @@ fun PlayerQueue(
                         }
                     }
                 }
+            }
+            }
+
+            // Keep sharedElement/sharedBounds permanently mounted outside LazyColumn so
+            // SubcomposeLayout lookahead quirks and detach/reattach never jump or drop transitions.
+            Box(
+                modifier = Modifier
+                    .placeInRect { anchorState.artworkRect ?: estimatedAnchorRects?.artwork }
+                    .clearAndSetSemantics {}
+            ) {
+                val activeArtworkUri = activeMediaMetadata.artworkUri
+                val anchorImageRequest = remember(context, activeArtworkUri) {
+                    val key = activeArtworkUri?.toString()
+                    ImageRequest.Builder(context)
+                        .data(activeArtworkUri)
+                        .size(ImagePreloadUtil.ThumbnailRequestSizePx)
+                        .apply {
+                            if (key != null) {
+                                memoryCacheKey(key)
+                                diskCacheKey(key)
+                                placeholderMemoryCacheKey(key)
+                            }
+                        }
+                        .crossfade(false)
+                        .build()
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(imageModifier)
+                        .graphicsLayer {
+                            alpha = if (shouldShowAnchor()) 1f else 0f
+                        }
+                        .clip(AdaptiveArtworkShape)
+                ) {
+                    AsyncImage(
+                        model = anchorImageRequest,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    PlayingIndicatorBox(
+                        isActive = activeIndex >= 0,
+                        playWhenReady = isPlaying,
+                        color = Color.White,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = indicatorAlphaProvider?.invoke() ?: indicatorAlpha
+                            }
+                            .background(
+                                color = Color.Black.copy(alpha = ActiveBoxAlpha),
+                                shape = AdaptiveArtworkShape
+                            )
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .placeInRect { anchorState.titleRect ?: estimatedAnchorRects?.title }
+                    .clearAndSetSemantics {}
+            ) {
+                Text(
+                    text = activeMediaMetadata.title?.toString().orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = contentColors.accent,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(titleModifier)
+                        .graphicsLayer {
+                            alpha = if (shouldShowAnchor()) 1f else 0f
+                        }
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .placeInRect { anchorState.artistRect ?: estimatedAnchorRects?.artist }
+                    .clearAndSetSemantics {}
+            ) {
+                Text(
+                    text = activeMediaMetadata.artist?.toString().orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = contentColors.accent.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(artistModifier)
+                        .graphicsLayer {
+                            alpha = if (shouldShowAnchor()) 1f else 0f
+                        }
+                )
             }
         }
     }
