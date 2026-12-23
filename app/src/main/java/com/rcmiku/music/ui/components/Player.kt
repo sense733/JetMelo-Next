@@ -97,11 +97,25 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.favoriteSongIdsDatastore
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TileMode
+import coil3.compose.AsyncImagePainter
 import com.rcmiku.music.ui.design.ImmersiveBackground
 import com.rcmiku.music.ui.design.LocalArtworkColors
-import com.rcmiku.music.ui.design.ShimmerAsyncImage
+import com.rcmiku.music.ui.design.SKELETON_EXIT_CUTOFF
+import com.rcmiku.music.ui.design.SKELETON_SHINE_SLANT_TAN
 import com.rcmiku.music.ui.design.SkeletonDefaults
+import com.rcmiku.music.ui.design.computeBlurInAlpha
+import com.rcmiku.music.ui.design.computeSkeletonExitAlpha
+import com.rcmiku.music.ui.design.computeSkeletonShineLayerWidthPx
+import com.rcmiku.music.ui.design.computeSkeletonShineTranslationX
+import com.rcmiku.music.ui.design.quantizedBlurInLevelIndex
+import com.rcmiku.music.ui.design.rememberBlurInEffects
 import com.rcmiku.music.ui.design.rememberPlayerContentColors
+import com.rcmiku.music.ui.design.rememberSkeletonBlurInProgress
+import com.rcmiku.music.ui.design.rememberSkeletonShimmerProgress
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
 import com.rcmiku.music.ui.icons.ChevronDown
@@ -115,6 +129,8 @@ import com.rcmiku.music.ui.navigation.ArtistNav
 import com.rcmiku.music.ui.theme.AdaptiveArtworkShape
 import com.rcmiku.music.ui.theme.JetMeloShapes
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -288,7 +304,19 @@ fun Player(
                 } else {
                     availableWidth
                 }
+                val artworkCornerFraction = ((artSize - 44.dp) / (280.dp - 44.dp)).coerceIn(0f, 1f)
+                val artworkCornerRadius = 8.dp + (24.dp - 8.dp) * artworkCornerFraction
+                val artworkShape = remember(artworkCornerRadius) {
+                    RoundedCornerShape(artworkCornerRadius)
+                }
+                val skeletonSurfaceBase = artworkColors.dominantColor.compositeOver(
+                    MaterialTheme.colorScheme.background
+                )
+                val skeletonPlaceholderColor = SkeletonDefaults.baseColor(
+                    surfaceBackground = skeletonSurfaceBase
+                ).copy(alpha = 1f)
                 val effectiveArtworkUri = playerState?.currentMediaItem?.mediaMetadata?.artworkUri ?: mediaMetadata.artworkUri
+                var artworkHasImage by remember(effectiveArtworkUri) { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .size(artSize)
@@ -299,46 +327,57 @@ fun Player(
                             }
                         }
                 ) {
-                    Crossfade(
-                        targetState = effectiveArtworkUri,
-                        animationSpec = tween(durationMillis = 350),
-                        label = "player_artwork_crossfade",
+                    Box(
                         modifier = imageModifier
                             .fillMaxSize()
                             .graphicsLayer {
                                 alpha = if (showArtwork) 1f else 0f
                                 val effectiveElevation = artworkElevationProvider?.invoke() ?: artworkElevation
-                                shadowElevation = if (showArtwork) effectiveElevation.toPx() else 0f
-                                shape = AdaptiveArtworkShape
+                                shadowElevation = if (showArtwork && artworkHasImage) {
+                                    effectiveElevation.toPx()
+                                } else {
+                                    0f
+                                }
+                                shape = artworkShape
                                 clip = true
                             }
+                            .background(color = skeletonPlaceholderColor, shape = artworkShape)
                             .clickable(enabled = controlsAlpha > 0.1f && showArtwork, onClick = onClick)
-                    ) { uri ->
-                        val context = LocalContext.current
-                        val imageRequest = remember(context, uri) {
-                            val key = uri?.toString()
-                            ImageRequest.Builder(context)
-                                .data(uri)
-                                .size(Size(1080, 1080))
-                                .apply {
-                                    if (key != null) {
-                                        memoryCacheKey(key)
-                                        diskCacheKey(key)
-                                        placeholderMemoryCacheKey(key)
-                                    }
-                                }
-                                .crossfade(false)
-                                .build()
-                        }
-                        ShimmerAsyncImage(
-                            model = imageRequest,
-                            contentDescription = null,
-                            shape = AdaptiveArtworkShape,
-                            contentScale = ContentScale.Crop,
-                            placeholderColor = SkeletonDefaults.translucentBaseColor(),
-                            shineColor = SkeletonDefaults.translucentShineColor(),
+                    ) {
+                        Crossfade(
+                            targetState = effectiveArtworkUri,
+                            animationSpec = tween(durationMillis = 350),
+                            label = "player_artwork_crossfade",
                             modifier = Modifier.fillMaxSize()
-                        )
+                        ) { uri ->
+                            val context = LocalContext.current
+                            val imageRequest = remember(context, uri) {
+                                val key = uri?.toString()
+                                ImageRequest.Builder(context)
+                                    .data(uri)
+                                    .size(Size(1080, 1080))
+                                    .apply {
+                                        if (key != null) {
+                                            memoryCacheKey(key)
+                                            diskCacheKey(key)
+                                            placeholderMemoryCacheKey(key)
+                                        }
+                                    }
+                                    .crossfade(false)
+                                    .build()
+                            }
+                            PlayerArtworkImage(
+                                model = imageRequest,
+                                placeholderColor = skeletonPlaceholderColor,
+                                shineColor = SkeletonDefaults.shineColor(),
+                                onImageReadyChanged = { ready ->
+                                    if (uri == effectiveArtworkUri) {
+                                        artworkHasImage = ready
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
             }
@@ -871,4 +910,104 @@ private fun PlayerTimeText(
         color = color,
         modifier = modifier
     )
+}
+
+/**
+ * Renders the full-player artwork with a single-layer shimmer placeholder (no offscreen layer or
+ * `SrcAtop` blend mode) so it clips cleanly inside the parent rounded shadow container.
+ */
+@Composable
+private fun PlayerArtworkImage(
+    model: ImageRequest,
+    placeholderColor: Color,
+    shineColor: Color,
+    onImageReadyChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var painterState by remember(model) {
+        mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
+    }
+    var sawLoading by remember(model) { mutableStateOf(false) }
+
+    val isSuccess = painterState is AsyncImagePainter.State.Success
+    val hasPlaceholderPainter = (painterState as? AsyncImagePainter.State.Loading)?.painter != null
+    val hasDisplayableImage = isSuccess || hasPlaceholderPainter
+    val isError = painterState is AsyncImagePainter.State.Error
+    val showShimmer = !hasDisplayableImage && !isError
+
+    LaunchedEffect(hasDisplayableImage, model) {
+        onImageReadyChanged(hasDisplayableImage)
+    }
+
+    val revealProgress = rememberSkeletonBlurInProgress(
+        isSkeletonVisible = showShimmer && sawLoading,
+        key = model
+    )
+    val blurEffects = rememberBlurInEffects(edgeTreatment = TileMode.Clamp)
+    val showExitingSkeleton by remember(model, revealProgress) {
+        derivedStateOf { revealProgress.value < SKELETON_EXIT_CUTOFF }
+    }
+    val shimmerProgress = rememberSkeletonShimmerProgress(enabled = showShimmer)
+    val fallbackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 1f)
+
+    Box(modifier = modifier) {
+        if (!hasDisplayableImage || (sawLoading && showExitingSkeleton)) {
+            val baseFill = if (showShimmer || hasDisplayableImage) placeholderColor else fallbackColor
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (hasDisplayableImage) {
+                            computeSkeletonExitAlpha(revealProgress.value)
+                        } else {
+                            1f
+                        }
+                    }
+                    .drawBehind {
+                        drawRect(color = baseFill)
+                        val progress = shimmerProgress?.value ?: return@drawBehind
+                        val layerWidth = computeSkeletonShineLayerWidthPx(size.width, size.height)
+                        if (layerWidth <= 0f || size.height <= 0f) return@drawBehind
+                        val startX = computeSkeletonShineTranslationX(size.width, layerWidth, progress)
+                        val slantOffset = size.height * SKELETON_SHINE_SLANT_TAN
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(Color.Transparent, shineColor, Color.Transparent),
+                                start = Offset(startX, 0f),
+                                end = Offset(startX + layerWidth - slantOffset, size.height)
+                            )
+                        )
+                    }
+            )
+        }
+
+        AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onState = { state ->
+                if (state is AsyncImagePainter.State.Loading && state.painter == null) {
+                    sawLoading = true
+                }
+                painterState = state
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (!hasDisplayableImage) {
+                        alpha = 0f
+                        renderEffect = null
+                    } else {
+                        val progress = revealProgress.value
+                        alpha = computeBlurInAlpha(progress)
+                        val blurIndex = quantizedBlurInLevelIndex(progress)
+                        renderEffect = if (blurEffects != null && blurIndex >= 0) {
+                            blurEffects[blurIndex]
+                        } else {
+                            null
+                        }
+                    }
+                }
+        )
+    }
 }

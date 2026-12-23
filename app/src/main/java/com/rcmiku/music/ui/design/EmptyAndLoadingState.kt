@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.compositeOver
@@ -238,13 +240,20 @@ fun SkeletonShimmerContainer(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     announceLoading: Boolean = true,
+    shape: Shape = RectangleShape,
     shineColor: Color = SkeletonDefaults.shineColor(),
     progressState: State<Float>? = rememberSkeletonShimmerProgress(enabled = enabled),
     content: @Composable BoxScope.() -> Unit
 ) {
     val loadingDescription = if (announceLoading) stringResource(R.string.loading) else null
     val containerModifier = modifier
-        .clipToBounds()
+        .then(
+            if (shape == RectangleShape) {
+                Modifier.clipToBounds()
+            } else {
+                Modifier.clip(shape)
+            }
+        )
         .then(
             if (loadingDescription != null) {
                 Modifier.semantics {
@@ -416,12 +425,13 @@ fun ShimmerAsyncImage(
                     },
                 enabled = showShimmer,
                 announceLoading = false,
+                shape = shape,
                 shineColor = shineColor
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(color = effectivePlaceholderColor)
+                        .background(color = effectivePlaceholderColor, shape = shape)
                 )
             }
         }
@@ -814,10 +824,17 @@ fun DetailPlayBarSkeleton(
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(baseColor, shape = CircleShape)
-            )
+                    .offset(x = 4.dp)
+                    .size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(baseColor, shape = CircleShape)
+                )
+            }
         }
     }
 }

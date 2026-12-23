@@ -565,96 +565,123 @@ fun AlbumScreen(
 
                     when {
                         detail != null -> {
+                            val showExitingTracksSkeleton = tracksBlurInProgress.value < SKELETON_EXIT_CUTOFF
                             stickyHeader(key = "sticky_play_all") {
-                                StickyPlayAllBar(
-                                    trackCount = detail.songs.size,
-                                    onPlayAllClick = {
-                                        if (detail.songs.isNotEmpty()) {
-                                            mediaController?.setPlaylist(detail.songs)
-                                            mediaController?.playMediaAt(0)
-                                        }
-                                    },
-                                    isSticky = isSticky,
-                                    collapseFractionProvider = { collapseFraction },
-                                    accentColor = pageArtworkColors.accentColor,
-                                    onAccentColor = pageArtworkColors.onAccentColor,
-                                    isLoading = isLoading,
-                                    modifier = Modifier.blurInReveal(
-                                        progressProvider = { tracksBlurInProgress.value },
-                                        blurEffects = decalBlurEffects
-                                    ),
-                                    trailingContent = {
-                                        val isSub = albumInfoState?.isSub
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (showExitingTracksSkeleton) {
                                         Box(
                                             modifier = Modifier
-                                                .offset(x = 4.dp)
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .clickable(
-                                                    enabled = isSub != null,
-                                                    role = Role.Button
-                                                ) {
-                                                    isSub?.let {
-                                                        albumScreenViewModel.albumSub(isSub = it)
-                                                    }
-                                                },
-                                            contentAlignment = Alignment.Center
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = computeSkeletonExitAlpha(tracksBlurInProgress.value)
+                                                }
                                         ) {
-                                            FilledTonalIconButton(
-                                                onClick = {
-                                                    isSub?.let {
-                                                        albumScreenViewModel.albumSub(isSub = it)
-                                                    }
-                                                },
-                                                modifier = Modifier.size(40.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isSub == true)
-                                                        LibraryAddCheck
-                                                    else
-                                                        LibraryAdd,
-                                                    contentDescription = stringResource(R.string.favorite),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
+                                            DetailPlayBarSkeleton(shimmerEnabled = false)
                                         }
                                     }
-                                )
+                                    StickyPlayAllBar(
+                                        trackCount = detail.songs.size,
+                                        onPlayAllClick = {
+                                            if (detail.songs.isNotEmpty()) {
+                                                mediaController?.setPlaylist(detail.songs)
+                                                mediaController?.playMediaAt(0)
+                                            }
+                                        },
+                                        isSticky = isSticky,
+                                        collapseFractionProvider = { collapseFraction },
+                                        accentColor = pageArtworkColors.accentColor,
+                                        onAccentColor = pageArtworkColors.onAccentColor,
+                                        isLoading = isLoading,
+                                        modifier = Modifier.blurInReveal(
+                                            progressProvider = { tracksBlurInProgress.value },
+                                            blurEffects = decalBlurEffects
+                                        ),
+                                        trailingContent = {
+                                            val isSub = albumInfoState?.isSub
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = 4.dp)
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable(
+                                                        enabled = isSub != null,
+                                                        role = Role.Button
+                                                    ) {
+                                                        isSub?.let {
+                                                            albumScreenViewModel.albumSub(isSub = it)
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                FilledTonalIconButton(
+                                                    onClick = {
+                                                        isSub?.let {
+                                                            albumScreenViewModel.albumSub(isSub = it)
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(40.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isSub == true)
+                                                            LibraryAddCheck
+                                                        else
+                                                            LibraryAdd,
+                                                        contentDescription = stringResource(R.string.favorite),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
                             }
 
                             itemsIndexed(
                                 detail.songs,
                                 key = { index, song -> "${song.id}_$index" }
                             ) { index, song ->
-                                SongListItem(
-                                    song = song,
-                                    isPlaying = isPlaying,
-                                    showLikedIcon = song.id in songIds,
-                                    isActive = currentMediaId == song.id,
-                                    albumIndex = index + 1,
-                                    modifier = Modifier
-                                        .blurInReveal(
-                                            progressProvider = { tracksBlurInProgress.value },
-                                            blurEffects = decalBlurEffects
-                                        )
-                                        .clip(JetMeloShapes.small)
-                                        .clickable {
-                                            mediaController?.setPlaylist(detail.songs)
-                                            mediaController?.playMediaAtId(song.id)
-                                        },
-                                    trailingContent = {
-                                        IconButton(onClick = {
-                                            selectedSongId = song.id
-                                            openBottomSheet = true
-                                        }) {
-                                            Icon(
-                                                imageVector = Icons.Default.MoreVert,
-                                                contentDescription = stringResource(R.string.more)
-                                            )
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (showExitingTracksSkeleton) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = computeSkeletonExitAlpha(tracksBlurInProgress.value)
+                                                }
+                                        ) {
+                                            AlbumTrackItemSkeleton(rowIndex = index, shimmerEnabled = false)
                                         }
                                     }
-                                )
+                                    SongListItem(
+                                        song = song,
+                                        isPlaying = isPlaying,
+                                        showLikedIcon = song.id in songIds,
+                                        isActive = currentMediaId == song.id,
+                                        albumIndex = index + 1,
+                                        modifier = Modifier
+                                            .blurInReveal(
+                                                progressProvider = { tracksBlurInProgress.value },
+                                                blurEffects = decalBlurEffects
+                                            )
+                                            .clip(JetMeloShapes.small)
+                                            .clickable {
+                                                mediaController?.setPlaylist(detail.songs)
+                                                mediaController?.playMediaAtId(song.id)
+                                            },
+                                        trailingContent = {
+                                            IconButton(onClick = {
+                                                selectedSongId = song.id
+                                                openBottomSheet = true
+                                            }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = stringResource(R.string.more)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                         isLoading -> {

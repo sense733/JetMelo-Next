@@ -602,62 +602,76 @@ fun PlaylistScreen(
 
                     when {
                         detail != null -> {
+                            val showExitingTracksSkeleton = tracksBlurInProgress.value < SKELETON_EXIT_CUTOFF
                             stickyHeader(key = "sticky_play_all") {
-                                StickyPlayAllBar(
-                                    trackCount = tracks.size,
-                                    onPlayAllClick = {
-                                        if (tracks.isNotEmpty()) {
-                                            mediaController?.setPlaylist(tracks)
-                                            mediaController?.playMediaAt(0)
-                                        }
-                                    },
-                                    isSticky = isSticky,
-                                    collapseFractionProvider = { collapseFraction },
-                                    accentColor = pageArtworkColors.accentColor,
-                                    onAccentColor = pageArtworkColors.onAccentColor,
-                                    isLoading = isLoading,
-                                    modifier = Modifier.blurInReveal(
-                                        progressProvider = { tracksBlurInProgress.value },
-                                        blurEffects = decalBlurEffects
-                                    ),
-                                    trailingContent = {
-                                        val isSubscribed = playlistInfoState?.subscribed
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (showExitingTracksSkeleton) {
                                         Box(
                                             modifier = Modifier
-                                                .offset(x = 4.dp)
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .clickable(
-                                                    enabled = isSubscribed != null,
-                                                    role = Role.Button
-                                                ) {
-                                                    isSubscribed?.let {
-                                                        playlistScreenViewModel.playlistSub(isSub = it)
-                                                    }
-                                                },
-                                            contentAlignment = Alignment.Center
+                                                .fillMaxWidth()
+                                                .graphicsLayer {
+                                                    alpha = computeSkeletonExitAlpha(tracksBlurInProgress.value)
+                                                }
                                         ) {
-                                            FilledTonalIconButton(
-                                                onClick = {
-                                                    isSubscribed?.let {
-                                                        playlistScreenViewModel.playlistSub(isSub = it)
-                                                    }
-                                                },
-                                                modifier = Modifier.size(40.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isSubscribed == true)
-                                                        LibraryAddCheck
-                                                    else
-                                                        LibraryAdd,
-                                                    contentDescription = stringResource(R.string.favorite),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
+                                            DetailPlayBarSkeleton(shimmerEnabled = false)
                                         }
                                     }
-                                )
+                                    StickyPlayAllBar(
+                                        trackCount = tracks.size,
+                                        onPlayAllClick = {
+                                            if (tracks.isNotEmpty()) {
+                                                mediaController?.setPlaylist(tracks)
+                                                mediaController?.playMediaAt(0)
+                                            }
+                                        },
+                                        isSticky = isSticky,
+                                        collapseFractionProvider = { collapseFraction },
+                                        accentColor = pageArtworkColors.accentColor,
+                                        onAccentColor = pageArtworkColors.onAccentColor,
+                                        isLoading = isLoading,
+                                        modifier = Modifier.blurInReveal(
+                                            progressProvider = { tracksBlurInProgress.value },
+                                            blurEffects = decalBlurEffects
+                                        ),
+                                        trailingContent = {
+                                            val isSubscribed = playlistInfoState?.subscribed
+                                            Box(
+                                                modifier = Modifier
+                                                    .offset(x = 4.dp)
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable(
+                                                        enabled = isSubscribed != null,
+                                                        role = Role.Button
+                                                    ) {
+                                                        isSubscribed?.let {
+                                                            playlistScreenViewModel.playlistSub(isSub = it)
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                FilledTonalIconButton(
+                                                    onClick = {
+                                                        isSubscribed?.let {
+                                                            playlistScreenViewModel.playlistSub(isSub = it)
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(40.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isSubscribed == true)
+                                                            LibraryAddCheck
+                                                        else
+                                                            LibraryAdd,
+                                                        contentDescription = stringResource(R.string.favorite),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
                             }
 
                         itemsIndexed(
@@ -666,13 +680,25 @@ fun PlaylistScreen(
                         ) { index, song ->
                             val isActive = currentMediaId == song.id
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .blurInReveal(
-                                        progressProvider = { tracksBlurInProgress.value },
-                                        blurEffects = decalBlurEffects
-                                    )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (showExitingTracksSkeleton) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .graphicsLayer {
+                                                alpha = computeSkeletonExitAlpha(tracksBlurInProgress.value)
+                                            }
+                                    ) {
+                                        PlaylistTrackItemSkeleton(rowIndex = index, shimmerEnabled = false)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .blurInReveal(
+                                            progressProvider = { tracksBlurInProgress.value },
+                                            blurEffects = decalBlurEffects
+                                        )
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                                     .clip(JetMeloShapes.medium)
                                     .background(
@@ -806,6 +832,7 @@ fun PlaylistScreen(
                                     }
                                 }
                             }
+                            }
                         }
                         }
                         isLoading -> {
@@ -897,25 +924,13 @@ private fun PlaylistMetaSkeleton(
             announceLoading = false,
             shineColor = SkeletonDefaults.translucentShineColor()
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(136.dp)
-                        .height(14.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(184.dp)
-                        .height(12.dp)
-                        .clip(JetMeloShapes.extraSmall)
-                        .background(baseColor, shape = JetMeloShapes.extraSmall)
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .width(136.dp)
+                    .height(16.dp)
+                    .clip(JetMeloShapes.extraSmall)
+                    .background(baseColor, shape = JetMeloShapes.extraSmall)
+            )
         }
     }
 }
