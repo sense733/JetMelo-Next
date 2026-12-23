@@ -109,7 +109,7 @@ import com.rcmiku.music.ui.components.PlayingIndicatorBox
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.design.DetailCoverSkeleton
 import com.rcmiku.music.ui.design.DetailPlayBarSkeleton
-import com.rcmiku.music.ui.design.DetailTrackItemSkeleton
+import com.rcmiku.music.ui.design.PlaylistTrackItemSkeleton
 import com.rcmiku.music.ui.design.SKELETON_EXIT_CUTOFF
 import com.rcmiku.music.ui.design.SkeletonBlurInBox
 import com.rcmiku.music.ui.design.SkeletonDefaults
@@ -813,8 +813,8 @@ fun PlaylistScreen(
                                 SkeletonShimmerContainer(modifier = Modifier.fillMaxWidth()) {
                                     Column {
                                         DetailPlayBarSkeleton(shimmerEnabled = false)
-                                        repeat(8) {
-                                            DetailTrackItemSkeleton(shimmerEnabled = false)
+                                        repeat(8) { index ->
+                                            PlaylistTrackItemSkeleton(rowIndex = index, shimmerEnabled = false)
                                         }
                                     }
                                 }
@@ -865,7 +865,7 @@ private fun PlaylistTitleSkeleton(
     SkeletonShimmerContainer(
         modifier = Modifier
             .width(180.dp)
-            .height(24.dp)
+            .height(28.dp)
             .clip(JetMeloShapes.small)
             .graphicsLayer {
                 alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
@@ -886,32 +886,36 @@ private fun PlaylistMetaSkeleton(
     collapseFractionProvider: () -> Float
 ) {
     val baseColor = SkeletonDefaults.translucentBaseColor()
-    Spacer(Modifier.height(8.dp))
-    SkeletonShimmerContainer(
+    Column(
         modifier = Modifier.graphicsLayer {
             alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
         },
-        announceLoading = false,
-        shineColor = SkeletonDefaults.translucentShineColor()
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Spacer(Modifier.height(6.dp))
+        SkeletonShimmerContainer(
+            announceLoading = false,
+            shineColor = SkeletonDefaults.translucentShineColor()
         ) {
-            Box(
-                modifier = Modifier
-                    .width(130.dp)
-                    .height(14.dp)
-                    .clip(JetMeloShapes.extraSmall)
-                    .background(baseColor, shape = JetMeloShapes.extraSmall)
-            )
-            Box(
-                modifier = Modifier
-                    .width(200.dp)
-                    .height(12.dp)
-                    .clip(JetMeloShapes.extraSmall)
-                    .background(baseColor, shape = JetMeloShapes.extraSmall)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(136.dp)
+                        .height(14.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(184.dp)
+                        .height(12.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+            }
         }
     }
 }

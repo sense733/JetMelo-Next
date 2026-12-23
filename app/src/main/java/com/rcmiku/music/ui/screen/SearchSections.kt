@@ -220,11 +220,24 @@ internal fun SearchDiscoveryContent(
                         SkeletonShimmerContainer(modifier = Modifier.fillMaxWidth()) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 listOf(80.dp, 110.dp, 90.dp, 120.dp, 85.dp, 100.dp).forEach { w ->
-                                    Box(Modifier.width(w).height(36.dp).clip(JetMeloShapes.full).background(baseColor))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 44.dp)
+                                            .padding(vertical = 4.dp)
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .width(w)
+                                                .height(36.dp)
+                                                .clip(JetMeloShapes.full)
+                                                .background(baseColor)
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -100,8 +100,9 @@ import com.rcmiku.music.ui.components.PlaylistListItem
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.components.VoiceListItem
-import com.rcmiku.music.ui.design.DetailTrackItemSkeleton
+import androidx.compose.foundation.shape.CircleShape
 import com.rcmiku.music.ui.design.EmptyState
+import com.rcmiku.music.ui.design.SearchListItemSkeleton
 import com.rcmiku.music.ui.design.SkeletonBlurInBox
 import com.rcmiku.music.ui.design.SkeletonShimmerContainer
 import com.rcmiku.music.ui.design.TopFogOverlay
@@ -678,8 +679,12 @@ private fun SearchResultsContent(
             skeleton = {
                 SkeletonShimmerContainer(modifier = Modifier.fillMaxSize()) {
                     Column(modifier = Modifier.fillMaxSize().padding(top = 4.dp)) {
-                        repeat(8) {
-                            DetailTrackItemSkeleton(shimmerEnabled = false)
+                        repeat(8) { index ->
+                            SearchResultSkeletonRow(
+                                searchType = searchType,
+                                rowIndex = index,
+                                shimmerEnabled = false
+                            )
                         }
                     }
                 }
@@ -839,7 +844,11 @@ private fun SearchResultsContent(
 
                     if (isAppendLoading) {
                         item(key = "append_loading") {
-                            DetailTrackItemSkeleton()
+                            SearchResultSkeletonRow(
+                                searchType = searchType,
+                                rowIndex = searchResults.itemCount,
+                                shimmerEnabled = true
+                            )
                         }
                     } else if (searchResults.loadState.append is LoadState.Error) {
                         item(key = "append_error") {
@@ -861,5 +870,36 @@ private fun SearchResultsContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SearchResultSkeletonRow(
+    searchType: SearchType,
+    rowIndex: Int,
+    shimmerEnabled: Boolean
+) {
+    when (searchType) {
+        SearchType.Song -> SearchListItemSkeleton(
+            rowIndex = rowIndex,
+            showSubtitle = true,
+            showTrailingAction = true,
+            shimmerEnabled = shimmerEnabled
+        )
+        SearchType.Artist -> SearchListItemSkeleton(
+            rowIndex = rowIndex,
+            thumbnailShape = CircleShape,
+            showSubtitle = false,
+            showTrailingAction = false,
+            shimmerEnabled = shimmerEnabled
+        )
+        SearchType.Playlist,
+        SearchType.VoiceList,
+        SearchType.Album -> SearchListItemSkeleton(
+            rowIndex = rowIndex,
+            showSubtitle = true,
+            showTrailingAction = false,
+            shimmerEnabled = shimmerEnabled
+        )
     }
 }

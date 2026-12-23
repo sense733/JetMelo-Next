@@ -101,9 +101,9 @@ import com.rcmiku.music.extensions.setPlaylist
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.components.StickyPlayAllBar
+import com.rcmiku.music.ui.design.AlbumTrackItemSkeleton
 import com.rcmiku.music.ui.design.DetailCoverSkeleton
 import com.rcmiku.music.ui.design.DetailPlayBarSkeleton
-import com.rcmiku.music.ui.design.DetailTrackItemSkeleton
 import com.rcmiku.music.ui.design.SKELETON_EXIT_CUTOFF
 import com.rcmiku.music.ui.design.SkeletonBlurInBox
 import com.rcmiku.music.ui.design.SkeletonDefaults
@@ -662,8 +662,8 @@ fun AlbumScreen(
                                 SkeletonShimmerContainer(modifier = Modifier.fillMaxWidth()) {
                                     Column {
                                         DetailPlayBarSkeleton(shimmerEnabled = false)
-                                        repeat(8) {
-                                            DetailTrackItemSkeleton(shimmerEnabled = false)
+                                        repeat(8) { index ->
+                                            AlbumTrackItemSkeleton(rowIndex = index, shimmerEnabled = false)
                                         }
                                     }
                                 }
@@ -714,7 +714,7 @@ private fun AlbumTitleSkeleton(
     SkeletonShimmerContainer(
         modifier = Modifier
             .width(180.dp)
-            .height(24.dp)
+            .height(28.dp)
             .clip(JetMeloShapes.small)
             .graphicsLayer {
                 alpha = (1f - (collapseFractionProvider() / 0.70f)).coerceIn(0f, 1f)
@@ -743,19 +743,25 @@ private fun AlbumMetaSkeleton(
         shineColor = SkeletonDefaults.translucentShineColor()
     ) {
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = Modifier
-                    .width(100.dp)
-                    .height(18.dp)
-                    .clip(JetMeloShapes.small)
-                    .background(baseColor, shape = JetMeloShapes.small)
-            )
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .width(104.dp)
+                        .height(20.dp)
+                        .clip(JetMeloShapes.small)
+                        .background(baseColor, shape = JetMeloShapes.small)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
             Box(
                 modifier = Modifier
-                    .width(70.dp)
+                    .width(76.dp)
                     .height(14.dp)
                     .clip(JetMeloShapes.extraSmall)
                     .background(baseColor, shape = JetMeloShapes.extraSmall)

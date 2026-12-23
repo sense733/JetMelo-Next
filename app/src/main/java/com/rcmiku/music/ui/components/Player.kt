@@ -99,6 +99,8 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.ui.design.ImmersiveBackground
 import com.rcmiku.music.ui.design.LocalArtworkColors
+import com.rcmiku.music.ui.design.ShimmerAsyncImage
+import com.rcmiku.music.ui.design.SkeletonDefaults
 import com.rcmiku.music.ui.design.rememberPlayerContentColors
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
@@ -328,10 +330,13 @@ fun Player(
                                 .crossfade(false)
                                 .build()
                         }
-                        AsyncImage(
+                        ShimmerAsyncImage(
                             model = imageRequest,
                             contentDescription = null,
+                            shape = AdaptiveArtworkShape,
                             contentScale = ContentScale.Crop,
+                            placeholderColor = SkeletonDefaults.translucentBaseColor(),
+                            shineColor = SkeletonDefaults.translucentShineColor(),
                             modifier = Modifier.fillMaxSize()
                         )
                     }

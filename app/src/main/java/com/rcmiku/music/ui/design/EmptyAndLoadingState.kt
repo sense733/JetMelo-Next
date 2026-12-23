@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import com.kyant.capsule.ContinuousRoundedRectangle
 import androidx.compose.material3.Button
@@ -341,6 +342,25 @@ fun SkeletonPlaceholder(
     }
 }
 
+private val SkeletonListItemThumbnailShape: Shape by lazy {
+    ContinuousRoundedRectangle(ThumbnailCornerRadius)
+}
+
+internal val SkeletonTitleWidthFractions = floatArrayOf(0.68f, 0.52f, 0.78f, 0.60f, 0.74f, 0.48f, 0.64f, 0.56f)
+internal val SkeletonSubtitleWidthFractions = floatArrayOf(0.42f, 0.34f, 0.50f, 0.38f, 0.46f, 0.30f, 0.44f, 0.36f)
+
+private fun skeletonTitleWidthFraction(rowIndex: Int): Float {
+    val index = ((rowIndex % SkeletonTitleWidthFractions.size) + SkeletonTitleWidthFractions.size) %
+        SkeletonTitleWidthFractions.size
+    return SkeletonTitleWidthFractions[index]
+}
+
+private fun skeletonSubtitleWidthFraction(rowIndex: Int): Float {
+    val index = ((rowIndex % SkeletonSubtitleWidthFractions.size) + SkeletonSubtitleWidthFractions.size) %
+        SkeletonSubtitleWidthFractions.size
+    return SkeletonSubtitleWidthFractions[index]
+}
+
 /**
  * Renders an [AsyncImage] backed by a matching shimmer skeleton while the image is loading,
  * falling back to a calm static surface on error or missing data, and fading in smoothly only
@@ -353,7 +373,9 @@ fun ShimmerAsyncImage(
     shape: Shape,
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    placeholderColor: Color = SkeletonDefaults.baseColor(),
+    shineColor: Color = SkeletonDefaults.shineColor()
 ) {
     var painterState by remember(model) {
         mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty)
@@ -377,8 +399,8 @@ fun ShimmerAsyncImage(
 
     Box(modifier = modifier.clip(shape)) {
         if (!hasDisplayableImage || (sawLoading && showExitingSkeleton)) {
-            val placeholderColor = if (showShimmer || hasDisplayableImage) {
-                SkeletonDefaults.baseColor()
+            val effectivePlaceholderColor = if (showShimmer || hasDisplayableImage) {
+                placeholderColor
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f)
             }
@@ -393,12 +415,13 @@ fun ShimmerAsyncImage(
                         }
                     },
                 enabled = showShimmer,
-                announceLoading = false
+                announceLoading = false,
+                shineColor = shineColor
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(color = placeholderColor)
+                        .background(color = effectivePlaceholderColor)
                 )
             }
         }
@@ -530,7 +553,7 @@ fun PlaylistsRowSkeleton(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             userScrollEnabled = false
         ) {
-            items(4) {
+            items(4) { index ->
                 Column(
                     modifier = Modifier.width(160.dp)
                 ) {
@@ -544,15 +567,15 @@ fun PlaylistsRowSkeleton(
                     Spacer(Modifier.height(8.dp))
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.9f)
+                            .fillMaxWidth(skeletonTitleWidthFraction(index).coerceAtLeast(0.68f))
                             .height(16.dp)
                             .clip(JetMeloShapes.extraSmall)
                             .background(baseColor)
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.55f)
+                            .fillMaxWidth(skeletonSubtitleWidthFraction(index))
                             .height(14.dp)
                             .clip(JetMeloShapes.extraSmall)
                             .background(baseColor)
@@ -580,7 +603,7 @@ fun DailySongsGridSkeleton(
             contentPadding = PaddingValues(horizontal = 10.dp),
             userScrollEnabled = false
         ) {
-            items(8) {
+            items(8) { index ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -592,27 +615,39 @@ fun DailySongsGridSkeleton(
                         modifier = Modifier
                             .padding(6.dp)
                             .size(ListThumbnailSize)
-                            .clip(ContinuousRoundedRectangle(ThumbnailCornerRadius))
+                            .clip(SkeletonListItemThumbnailShape)
                             .background(baseColor)
                     )
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.7f)
+                                .fillMaxWidth(skeletonTitleWidthFraction(index))
                                 .height(16.dp)
                                 .clip(JetMeloShapes.extraSmall)
                                 .background(baseColor)
                         )
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.45f)
+                                .fillMaxWidth(skeletonSubtitleWidthFraction(index))
                                 .height(12.dp)
                                 .clip(JetMeloShapes.extraSmall)
+                                .background(baseColor)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(JetMeloShapes.full)
                                 .background(baseColor)
                         )
                     }
@@ -686,8 +721,8 @@ fun PlaylistDetailSkeleton(
                 DetailPlayBarSkeleton(shimmerEnabled = false)
             }
 
-            items(count = 8, key = { index -> "skeleton_track_$index" }) {
-                DetailTrackItemSkeleton(shimmerEnabled = false)
+            items(count = 8, key = { index -> "skeleton_track_$index" }) { index ->
+                PlaylistTrackItemSkeleton(rowIndex = index, shimmerEnabled = false)
             }
         }
     }
@@ -705,10 +740,10 @@ fun DetailCoverSkeleton(
         modifier = modifier
             .size(220.dp)
             .shadow(
-                elevation = 4.dp,
+                elevation = 6.dp,
                 shape = JetMeloShapes.medium,
-                ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-                spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                ambientColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                spotColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
             )
             .clip(JetMeloShapes.medium),
         enabled = shimmerEnabled,
@@ -731,38 +766,70 @@ fun DetailPlayBarSkeleton(
     shimmerEnabled: Boolean = true
 ) {
     val baseColor = SkeletonDefaults.baseColor()
+    val barShape = remember { ContinuousRoundedRectangle(topStart = 16.dp, topEnd = 16.dp) }
     SkeletonShimmerContainer(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(barShape)
+            .background(MaterialTheme.colorScheme.background),
         enabled = shimmerEnabled,
         announceLoading = false
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .height(64.dp)
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .width(140.dp)
-                    .height(44.dp)
-                    .clip(JetMeloShapes.large)
-                    .background(baseColor, shape = JetMeloShapes.large)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(baseColor, shape = CircleShape)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(16.dp)
+                            .clip(JetMeloShapes.extraSmall)
+                            .background(baseColor, shape = JetMeloShapes.extraSmall)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(48.dp)
+                            .height(12.dp)
+                            .clip(JetMeloShapes.extraSmall)
+                            .background(baseColor, shape = JetMeloShapes.extraSmall)
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(JetMeloShapes.full)
-                    .background(baseColor, shape = JetMeloShapes.full)
+                    .clip(CircleShape)
+                    .background(baseColor, shape = CircleShape)
             )
         }
     }
 }
 
+/**
+ * Matches a track row inside `PlaylistScreen` (leading track index, 44dp artwork, staggered text,
+ * and trailing action slot).
+ */
 @Composable
-fun DetailTrackItemSkeleton(
+fun PlaylistTrackItemSkeleton(
     modifier: Modifier = Modifier,
+    rowIndex: Int = 0,
     shimmerEnabled: Boolean = true
 ) {
     val baseColor = SkeletonDefaults.baseColor()
@@ -774,9 +841,25 @@ fun DetailTrackItemSkeleton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+                .padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier.width(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(14.dp)
+                        .height(12.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+            }
+
+            Spacer(Modifier.width(6.dp))
+
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -784,36 +867,209 @@ fun DetailTrackItemSkeleton(
                     .background(baseColor, shape = AdaptiveArtworkShape)
             )
 
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.65f)
-                        .height(16.dp)
+                        .fillMaxWidth(skeletonTitleWidthFraction(rowIndex))
+                        .height(15.dp)
                         .clip(JetMeloShapes.extraSmall)
                         .background(baseColor, shape = JetMeloShapes.extraSmall)
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.4f)
+                        .fillMaxWidth(skeletonSubtitleWidthFraction(rowIndex))
                         .height(12.dp)
                         .clip(JetMeloShapes.extraSmall)
                         .background(baseColor, shape = JetMeloShapes.extraSmall)
                 )
             }
 
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(4.dp))
 
             Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(JetMeloShapes.full)
-                    .background(baseColor, shape = JetMeloShapes.full)
-            )
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(baseColor, shape = CircleShape)
+                )
+            }
         }
     }
+}
+
+/**
+ * Matches a track row inside `AlbumScreen` (`SongListItem` with `albumIndex`, displaying only a
+ * centered index inside the thumbnail slot and no cover image).
+ */
+@Composable
+fun AlbumTrackItemSkeleton(
+    modifier: Modifier = Modifier,
+    rowIndex: Int = 0,
+    shimmerEnabled: Boolean = true
+) {
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(
+        modifier = modifier.fillMaxWidth(),
+        enabled = shimmerEnabled,
+        announceLoading = false
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(ListItemHeight)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(6.dp)
+                    .size(ListThumbnailSize),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(16.dp)
+                        .height(14.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(skeletonTitleWidthFraction(rowIndex))
+                        .height(16.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(skeletonSubtitleWidthFraction(rowIndex))
+                        .height(12.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+            }
+
+            Spacer(Modifier.width(4.dp))
+
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(baseColor, shape = CircleShape)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Matches standard `ListItem` rows used by search results and collection lists.
+ */
+@Composable
+fun SearchListItemSkeleton(
+    modifier: Modifier = Modifier,
+    rowIndex: Int = 0,
+    thumbnailShape: Shape = SkeletonListItemThumbnailShape,
+    showSubtitle: Boolean = true,
+    showTrailingAction: Boolean = false,
+    shimmerEnabled: Boolean = true
+) {
+    val baseColor = SkeletonDefaults.baseColor()
+    SkeletonShimmerContainer(
+        modifier = modifier.fillMaxWidth(),
+        enabled = shimmerEnabled,
+        announceLoading = false
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(ListItemHeight)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(6.dp)
+                    .size(ListThumbnailSize)
+                    .clip(thumbnailShape)
+                    .background(baseColor, shape = thumbnailShape)
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(skeletonTitleWidthFraction(rowIndex))
+                        .height(16.dp)
+                        .clip(JetMeloShapes.extraSmall)
+                        .background(baseColor, shape = JetMeloShapes.extraSmall)
+                )
+                if (showSubtitle) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(skeletonSubtitleWidthFraction(rowIndex))
+                            .height(12.dp)
+                            .clip(JetMeloShapes.extraSmall)
+                            .background(baseColor, shape = JetMeloShapes.extraSmall)
+                    )
+                }
+            }
+
+            if (showTrailingAction) {
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(baseColor, shape = CircleShape)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DetailTrackItemSkeleton(
+    modifier: Modifier = Modifier,
+    rowIndex: Int = 0,
+    shimmerEnabled: Boolean = true
+) {
+    SearchListItemSkeleton(
+        modifier = modifier,
+        rowIndex = rowIndex,
+        thumbnailShape = SkeletonListItemThumbnailShape,
+        showSubtitle = true,
+        showTrailingAction = true,
+        shimmerEnabled = shimmerEnabled
+    )
 }
