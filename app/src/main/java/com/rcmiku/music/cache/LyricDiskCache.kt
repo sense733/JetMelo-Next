@@ -14,7 +14,7 @@ class LyricFileStore(
     private val maxFiles: Int = DEFAULT_MAX_FILES
 ) {
     private val lock = Any()
-    private val json = Json { ignoreUnknownKeys = true }
+    private var writesSinceTrim = 0
 
     fun get(musicId: Long): LyricResponse? = synchronized(lock) {
         val file = File(dir, "$musicId.json")
@@ -22,7 +22,7 @@ class LyricFileStore(
         return@synchronized runCatching {
             val content = file.readText()
             file.setLastModified(System.currentTimeMillis())
-            json.decodeFromString<LyricResponse>(content)
+            sharedJson.decodeFromString<LyricResponse>(content)
         }.onFailure {
             file.delete()
         }.getOrNull()
@@ -35,18 +35,23 @@ class LyricFileStore(
         val target = File(dir, "$musicId.json")
         val temp = File(dir, "$musicId.json.tmp")
         runCatching {
-            temp.writeText(json.encodeToString(response))
+            temp.writeText(sharedJson.encodeToString(response))
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
-            trimIfNeeded()
+            writesSinceTrim++
+            if (maxFiles <= TRIM_INTERVAL_WRITES || writesSinceTrim >= TRIM_INTERVAL_WRITES) {
+                writesSinceTrim = 0
+                trimIfNeeded()
+            }
         }.onFailure {
             temp.delete()
         }
     }
 
     fun clear() = synchronized(lock) {
+        writesSinceTrim = 0
         dir.listFiles()?.forEach { it.delete() }
     }
 
@@ -61,6 +66,8 @@ class LyricFileStore(
 
     companion object {
         private const val DEFAULT_MAX_FILES = 2000
+        private const val TRIM_INTERVAL_WRITES = 32
+        private val sharedJson = Json { ignoreUnknownKeys = true }
     }
 }
 

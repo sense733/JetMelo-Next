@@ -31,11 +31,18 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.request.bitmapConfig
 import coil3.toBitmap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -68,8 +75,8 @@ val LocalArtworkColors = compositionLocalOf { ArtworkColors() }
 object PaletteExtractor {
     private const val MAX_CACHE_SIZE = 120
     private const val MAX_WASH_CACHE_SIZE = 16
-    private const val SAMPLE_SIZE = 48
-    private const val WASH_SAMPLE_SIZE = 64
+    private const val MAX_DECODED_BITMAP_CACHE_SIZE = 12
+    private const val SHARED_SAMPLE_SIZE = 64
     private const val BLUR_RADIUS = 16
     private const val WASH_BLUR_RADIUS = 10
 
@@ -87,7 +94,97 @@ object PaletteExtractor {
 
     private val cache = LruCache<String, ArtworkColors>(MAX_CACHE_SIZE)
     private val blurredWashCache = LruCache<String, ImageBitmap>(MAX_WASH_CACHE_SIZE)
+    private val decodedBitmapCache = LruCache<String, Bitmap>(MAX_DECODED_BITMAP_CACHE_SIZE)
     private val preloadSemaphore = Semaphore(2)
+
+    // Decouples in-flight work from caller scopes so cancelling one awaiting composable does not abort siblings.
+    private val extractorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightBitmaps = ConcurrentHashMap<String, Deferred<Bitmap?>>()
+    private val inFlightExtractions = ConcurrentHashMap<String, Deferred<ArtworkColors>>()
+    private val inFlightWashes = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
+
+    private suspend fun <T> deduplicate(
+        map: ConcurrentHashMap<String, Deferred<T>>,
+        key: String,
+        block: suspend () -> T
+    ): T {
+        val existing = map[key]
+        if (existing != null && !existing.isCompleted) {
+            return existing.await()
+        }
+        val created = extractorScope.async(start = CoroutineStart.LAZY) {
+            block()
+        }
+        val raced = map.putIfAbsent(key, created)
+        if (raced != null) {
+            created.cancel()
+            return raced.await()
+        }
+        created.invokeOnCompletion {
+            map.remove(key, created)
+        }
+        created.start()
+        return created.await()
+    }
+
+    private suspend fun decodeArtworkBitmap(
+        appContext: Context,
+        artworkUri: Any,
+        songId: String?
+    ): Bitmap? {
+        val decodeKey = artworkUri.toString().takeIf { it.isNotEmpty() } ?: return null
+        decodedBitmapCache.get(decodeKey)?.let { cached ->
+            if (!cached.isRecycled && cached.width > 0 && cached.height > 0) {
+                return cached
+            }
+            decodedBitmapCache.remove(decodeKey)
+        }
+
+        return deduplicate(inFlightBitmaps, decodeKey) {
+            decodedBitmapCache.get(decodeKey)?.let { cached ->
+                if (!cached.isRecycled && cached.width > 0 && cached.height > 0) {
+                    return@deduplicate cached
+                }
+                decodedBitmapCache.remove(decodeKey)
+            }
+            try {
+                val imageLoader = SingletonImageLoader.get(appContext)
+                val coverKey = songId?.let { "cover_$it" }
+                val request = ImageRequest.Builder(appContext)
+                    .data(artworkUri)
+                    .size(SHARED_SAMPLE_SIZE, SHARED_SAMPLE_SIZE)
+                    .apply {
+                        if (coverKey != null) {
+                            placeholderMemoryCacheKey(coverKey)
+                        }
+                    }
+                    .allowHardware(false)
+                    .bitmapConfig(Bitmap.Config.ARGB_8888)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+
+                val result = imageLoader.execute(request)
+                if (result is SuccessResult) {
+                    val bitmap = try {
+                        result.image.toBitmap()
+                    } catch (_: Exception) {
+                        val drawable = result.image.asDrawable(appContext.resources)
+                        (drawable as? BitmapDrawable)?.bitmap
+                    }
+                    if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
+                        decodedBitmapCache.put(decodeKey, bitmap)
+                        return@deduplicate bitmap
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PaletteExtractor", "Failed to decode artwork bitmap for $decodeKey", e)
+            }
+            null
+        }
+    }
 
     private fun washCacheKey(artworkUri: Any?, songId: String?): String? {
         return artworkUri?.toString()?.takeIf { it.isNotEmpty() }
@@ -103,37 +200,16 @@ object PaletteExtractor {
         context: Context,
         artworkUri: Any?,
         songId: String?
-    ): ImageBitmap? = withContext(Dispatchers.IO) {
-        val key = washCacheKey(artworkUri, songId) ?: return@withContext null
-        blurredWashCache.get(key)?.let { return@withContext it }
-        if (artworkUri == null) return@withContext null
+    ): ImageBitmap? {
+        val key = washCacheKey(artworkUri, songId) ?: return null
+        blurredWashCache.get(key)?.let { return it }
+        if (artworkUri == null) return null
 
-        try {
-            val imageLoader = SingletonImageLoader.get(context)
-            val coverKey = songId?.let { "cover_$it" }
-            val request = ImageRequest.Builder(context)
-                .data(artworkUri)
-                .size(WASH_SAMPLE_SIZE, WASH_SAMPLE_SIZE)
-                .apply {
-                    if (coverKey != null) {
-                        placeholderMemoryCacheKey(coverKey)
-                    }
-                }
-                .allowHardware(false)
-                .bitmapConfig(Bitmap.Config.ARGB_8888)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .build()
-
-            val result = imageLoader.execute(request)
-            if (result is SuccessResult) {
-                val bitmap = try {
-                    result.image.toBitmap()
-                } catch (_: Exception) {
-                    val drawable = result.image.asDrawable(context.resources)
-                    (drawable as? BitmapDrawable)?.bitmap
-                }
-
+        val appContext = context.applicationContext
+        return deduplicate(inFlightWashes, key) {
+            blurredWashCache.get(key)?.let { return@deduplicate it }
+            try {
+                val bitmap = decodeArtworkBitmap(appContext, artworkUri, songId)
                 if (bitmap != null && !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0) {
                     val washImage = withContext(Dispatchers.Default) {
                         val cropped = if (bitmap.width >= 20 && bitmap.height >= 20) {
@@ -156,13 +232,15 @@ object PaletteExtractor {
                         bakeVerticalFeatherAlpha(blurred).asImageBitmap()
                     }
                     blurredWashCache.put(key, washImage)
-                    return@withContext washImage
+                    return@deduplicate washImage
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PaletteExtractor", "Failed to create blurred wash for $key", e)
             }
-        } catch (e: Exception) {
-            Log.w("PaletteExtractor", "Failed to create blurred wash for $key", e)
+            null
         }
-        null
     }
 
     private fun bakeVerticalFeatherAlpha(bitmap: Bitmap): Bitmap {
@@ -233,46 +311,25 @@ object PaletteExtractor {
         songId: String?,
         fallbackDominant: Color,
         fallbackAccent: Color
-    ): ArtworkColors = withContext(Dispatchers.IO) {
+    ): ArtworkColors {
         val fallbackSuffix = "${fallbackDominant.toArgb()},${fallbackAccent.toArgb()}"
         val baseKey = songId ?: artworkUri?.toString()
         val cacheKey = if (baseKey.isNullOrEmpty()) "" else "$baseKey|$fallbackSuffix"
         if (cacheKey.isEmpty()) {
-            return@withContext defaultArtworkColors(fallbackDominant, fallbackAccent)
+            return defaultArtworkColors(fallbackDominant, fallbackAccent)
         }
 
-        cache.get(cacheKey)?.let { return@withContext it }
+        cache.get(cacheKey)?.let { return it }
 
         if (artworkUri == null) {
-            return@withContext defaultArtworkColors(fallbackDominant, fallbackAccent)
+            return defaultArtworkColors(fallbackDominant, fallbackAccent)
         }
 
-        try {
-            val imageLoader = SingletonImageLoader.get(context)
-            val coverKey = songId?.let { "cover_$it" }
-            val request = ImageRequest.Builder(context)
-                .data(artworkUri)
-                .size(SAMPLE_SIZE, SAMPLE_SIZE)
-                .apply {
-                    if (coverKey != null) {
-                        placeholderMemoryCacheKey(coverKey)
-                    }
-                }
-                .allowHardware(false)
-                .bitmapConfig(Bitmap.Config.ARGB_8888)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .build()
-
-            val result = imageLoader.execute(request)
-            if (result is SuccessResult) {
-                val bitmap = try {
-                    result.image.toBitmap()
-                } catch (_: Exception) {
-                    val drawable = result.image.asDrawable(context.resources)
-                    (drawable as? BitmapDrawable)?.bitmap
-                }
-
+        val appContext = context.applicationContext
+        return deduplicate(inFlightExtractions, cacheKey) {
+            cache.get(cacheKey)?.let { return@deduplicate it }
+            try {
+                val bitmap = decodeArtworkBitmap(appContext, artworkUri, songId)
                 if (bitmap != null && !bitmap.isRecycled) {
                     val palette = Palette.from(bitmap).maximumColorCount(16).generate()
                     val dominantCandidates = listOfNotNull(
@@ -320,14 +377,16 @@ object PaletteExtractor {
                         isDark = calculateLuminance(adjustedDominant) < 0.5f
                     )
                     cache.put(cacheKey, colors)
-                    return@withContext colors.copy(blurredBitmap = blurred)
+                    return@deduplicate colors.copy(blurredBitmap = blurred)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PaletteExtractor", "Failed to extract palette for $cacheKey", e)
             }
-        } catch (e: Exception) {
-            Log.w("PaletteExtractor", "Failed to extract palette for $cacheKey", e)
-        }
 
-        defaultArtworkColors(fallbackDominant, fallbackAccent)
+            defaultArtworkColors(fallbackDominant, fallbackAccent)
+        }
     }
 
     private fun defaultArtworkColors(fallbackDominant: Color, fallbackAccent: Color): ArtworkColors {

@@ -124,10 +124,15 @@ data class LrcLine(
     val words: List<YrcWord> = emptyList()
 )
 
+private val lrcLineRegex = """\[(\d+):(\d+)\.(\d{2,3})]\s*(.*)""".toRegex()
+private val yrcLineRegex = """^\[(\d+),(\d+)](.*)$""".toRegex()
+private val yrcWordRegex = """\((\d+),(\d+),\d+\)([^(]*)""".toRegex()
+private val yrcMetaTimeRegex = """"t"\s*:\s*(\d+)""".toRegex()
+private val yrcMetaTextRegex = """"tx"\s*:\s*"([^"]*)"""".toRegex()
+
 fun String.parseLrc(): List<LrcLine> {
-    val regex = """\[(\d+):(\d+)\.(\d{2,3})]\s*(.*)""".toRegex()
     return this.lines().mapNotNull { it ->
-        regex.matchEntire(it)?.destructured?.let { (min, sec, ms, text) ->
+        lrcLineRegex.matchEntire(it)?.destructured?.let { (min, sec, ms, text) ->
             val time = min.toLong() * 60 * 1000 + sec.toLong() * 1000 + ms.toLong().let {
                 if (ms.length == 2) it * 10 else it
             }
@@ -137,30 +142,25 @@ fun String.parseLrc(): List<LrcLine> {
 }
 
 fun String.parseYrc(): List<LrcLine> {
-    val lineRegex = """^\[(\d+),(\d+)](.*)$""".toRegex()
-    val wordRegex = """\((\d+),(\d+),\d+\)([^(]*)""".toRegex()
-    val metaTimeRegex = """"t"\s*:\s*(\d+)""".toRegex()
-    val metaTextRegex = """"tx"\s*:\s*"([^"]*)"""".toRegex()
-
     val parsed = this.lines().mapNotNull { rawLine ->
         val trimmed = rawLine.trim()
         when {
             trimmed.startsWith("{") -> {
-                val time = metaTimeRegex.find(trimmed)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
-                val joinedText = metaTextRegex.findAll(trimmed)
+                val time = yrcMetaTimeRegex.find(trimmed)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+                val joinedText = yrcMetaTextRegex.findAll(trimmed)
                     .joinToString(separator = "") { it.groupValues[1] }
                     .trim()
                 if (joinedText.isBlank()) null else LrcLine(time = time, text = joinedText)
             }
             else -> {
-                val match = lineRegex.matchEntire(trimmed) ?: return@mapNotNull null
+                val match = yrcLineRegex.matchEntire(trimmed) ?: return@mapNotNull null
                 val (lineStartStr, lineDurationStr, body) = match.destructured
                 val lineStartMs = lineStartStr.toLongOrNull() ?: return@mapNotNull null
                 val lineDurationMs = lineDurationStr.toLongOrNull() ?: 0L
 
                 val textBuilder = StringBuilder()
                 val words = mutableListOf<YrcWord>()
-                for (wordMatch in wordRegex.findAll(body)) {
+                for (wordMatch in yrcWordRegex.findAll(body)) {
                     val (wordStartStr, wordDurStr, wordText) = wordMatch.destructured
                     val wordStartMs = wordStartStr.toLongOrNull() ?: continue
                     val wordDurationMs = wordDurStr.toLongOrNull() ?: 0L
