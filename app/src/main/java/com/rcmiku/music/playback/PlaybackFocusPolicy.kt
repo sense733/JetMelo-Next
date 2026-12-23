@@ -50,4 +50,19 @@ internal object PlaybackFocusPolicy {
         // Skip explicit pause if ExoPlayer already suppressed playback for transient audio focus loss, preserving auto-resume.
         return playWhenReady && playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
     }
+
+    fun shouldResumeAfterRecordingChange(
+        allowMixWithOtherApps: Boolean,
+        pausedByRecording: Boolean,
+        playWhenReady: Boolean,
+        playbackState: Int,
+        mediaItemCount: Int,
+        wasRecordingActive: Boolean,
+        isRecordingActive: Boolean
+    ): Boolean {
+        if (allowMixWithOtherApps || !pausedByRecording || isRecordingActive || !wasRecordingActive) {
+            return false
+        }
+        return !playWhenReady && mediaItemCount > 0 && playbackState != Player.STATE_ENDED
+    }
 }

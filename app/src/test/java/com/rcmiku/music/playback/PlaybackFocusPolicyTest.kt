@@ -99,4 +99,103 @@ class PlaybackFocusPolicyTest {
             )
         )
     }
+
+    @Test
+    fun `shouldResumeAfterRecordingChange resumes only when previously paused by recording`() {
+        assertTrue(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = false,
+                pausedByRecording = true,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                wasRecordingActive = true,
+                isRecordingActive = false
+            )
+        )
+
+        assertFalse(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = true,
+                pausedByRecording = true,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                wasRecordingActive = true,
+                isRecordingActive = false
+            )
+        )
+
+        assertFalse(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = false,
+                pausedByRecording = false,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                wasRecordingActive = true,
+                isRecordingActive = false
+            )
+        )
+
+        assertFalse(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = false,
+                pausedByRecording = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                wasRecordingActive = true,
+                isRecordingActive = false
+            )
+        )
+
+        assertFalse(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = false,
+                pausedByRecording = true,
+                playWhenReady = false,
+                playbackState = Player.STATE_ENDED,
+                mediaItemCount = 1,
+                wasRecordingActive = true,
+                isRecordingActive = false
+            )
+        )
+
+        assertFalse(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = false,
+                pausedByRecording = true,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 0,
+                wasRecordingActive = true,
+                isRecordingActive = false
+            )
+        )
+
+        assertFalse(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = false,
+                pausedByRecording = true,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                wasRecordingActive = true,
+                isRecordingActive = true
+            )
+        )
+
+        assertFalse(
+            PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                allowMixWithOtherApps = false,
+                pausedByRecording = true,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                wasRecordingActive = false,
+                isRecordingActive = false
+            )
+        )
+    }
 }

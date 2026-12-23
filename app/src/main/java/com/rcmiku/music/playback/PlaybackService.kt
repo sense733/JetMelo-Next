@@ -89,6 +89,8 @@ class PlaybackService : MediaSessionService() {
     private var audioManager: AudioManager? = null
     private var allowMixWithOtherApps = false
     private var wasRecordingActive = false
+    private var pausedByRecording = false
+    private var isPausingForRecording = false
     private var isRecordingCallbackRegistered = false
 
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
@@ -231,6 +233,16 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 prefetchOfflineAssets(mediaItem)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (isPausingForRecording) return
+                if (playWhenReady ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                ) {
+                    pausedByRecording = false
+                }
             }
         })
         mediaSession = MediaSession.Builder(this, player)
@@ -411,20 +423,43 @@ class PlaybackService : MediaSessionService() {
             isRecordingCallbackRegistered = false
         }
         wasRecordingActive = false
+        pausedByRecording = false
     }
 
     private fun handleRecordingConfigsChanged(configs: List<AudioRecordingConfiguration>) {
         val isRecordingActive = PlaybackFocusPolicy.hasActiveExternalRecording(configs)
         val player = mediaSession?.player
-        if (player != null && PlaybackFocusPolicy.shouldPauseOnRecordingChange(
-                allowMixWithOtherApps = allowMixWithOtherApps,
-                playWhenReady = player.playWhenReady,
-                playbackSuppressionReason = player.playbackSuppressionReason,
-                wasRecordingActive = wasRecordingActive,
-                isRecordingActive = isRecordingActive
-            )
-        ) {
-            player.pause()
+        if (player != null) {
+            if (PlaybackFocusPolicy.shouldPauseOnRecordingChange(
+                    allowMixWithOtherApps = allowMixWithOtherApps,
+                    playWhenReady = player.playWhenReady,
+                    playbackSuppressionReason = player.playbackSuppressionReason,
+                    wasRecordingActive = wasRecordingActive,
+                    isRecordingActive = isRecordingActive
+                )
+            ) {
+                pausedByRecording = true
+                isPausingForRecording = true
+                try {
+                    player.pause()
+                } finally {
+                    isPausingForRecording = false
+                }
+            } else if (PlaybackFocusPolicy.shouldResumeAfterRecordingChange(
+                    allowMixWithOtherApps = allowMixWithOtherApps,
+                    pausedByRecording = pausedByRecording,
+                    playWhenReady = player.playWhenReady,
+                    playbackState = player.playbackState,
+                    mediaItemCount = player.mediaItemCount,
+                    wasRecordingActive = wasRecordingActive,
+                    isRecordingActive = isRecordingActive
+                )
+            ) {
+                pausedByRecording = false
+                player.play()
+            } else if (!isRecordingActive) {
+                pausedByRecording = false
+            }
         }
         wasRecordingActive = isRecordingActive
     }
