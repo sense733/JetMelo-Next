@@ -75,19 +75,21 @@ fun Player.setRadioPlaylist(radio: List<Radio>) {
 fun Player.addSong(song: Song) {
     PlayerController.context?.let { ctx -> ImagePreloadUtil.preloadSongThumbnail(ctx, song) }
     val songMediaId = song.id.toString()
-    if (nextMediaItemIndex != C.INDEX_UNSET) {
+    val targetIndex = nextMediaItemIndex
+    if (targetIndex != C.INDEX_UNSET) {
         val songIndex = (0 until mediaItemCount).firstOrNull { getMediaItemAt(it).mediaId == songMediaId } ?: -1
         if (songIndex != -1) {
             playMediaAt(songIndex)
         } else {
-            addMediaItem(nextMediaItemIndex, song.toMediaItem())
-            playMediaAt(nextMediaItemIndex)
-            SongListUtil.saveSong(song, nextMediaItemIndex)
+            val clampedIndex = targetIndex.coerceIn(0, mediaItemCount)
+            addMediaItem(clampedIndex, song.toMediaItem())
+            playMediaAt(clampedIndex)
+            SongListUtil.saveSong(song, clampedIndex)
         }
     } else {
         setMediaItem(song.toMediaItem())
         playMediaAt()
-        SongListUtil.saveSong(song)
+        SongListUtil.saveSongList(listOf(song))
     }
 }
 
@@ -97,32 +99,37 @@ fun Player.addToPlaylist(song: Song) {
     if (mediaItemCount > 0) {
         val songIndex = (0 until mediaItemCount).firstOrNull { getMediaItemAt(it).mediaId == songMediaId } ?: -1
         if (songIndex != -1) {
-            moveMediaItem(songIndex, mediaItemCount)
+            val targetIndex = (mediaItemCount - 1).coerceAtLeast(0)
+            moveMediaItem(songIndex, targetIndex)
+            SongListUtil.movePlaylistItem(songIndex, targetIndex)
         } else {
             addMediaItem(song.toMediaItem())
             SongListUtil.saveSong(song)
         }
     } else {
         setMediaItem(song.toMediaItem())
-        SongListUtil.saveSong(song)
+        SongListUtil.saveSongList(listOf(song))
     }
 }
 
 fun Player.insertToPlaylist(song: Song) {
     PlayerController.context?.let { ctx -> ImagePreloadUtil.preloadSongThumbnail(ctx, song) }
     val songMediaId = song.id.toString()
-    if (nextMediaItemIndex != C.INDEX_UNSET) {
+    val nextIndex = nextMediaItemIndex
+    if (nextIndex != C.INDEX_UNSET) {
         val songIndex = (0 until mediaItemCount).firstOrNull { getMediaItemAt(it).mediaId == songMediaId } ?: -1
-        val targetIndex = nextMediaItemIndex.coerceIn(0, mediaItemCount)
+        val targetIndex = nextIndex.coerceIn(0, mediaItemCount)
         if (songIndex != -1) {
-            moveMediaItem(songIndex, targetIndex)
+            val moveTarget = targetIndex.coerceIn(0, (mediaItemCount - 1).coerceAtLeast(0))
+            moveMediaItem(songIndex, moveTarget)
+            SongListUtil.movePlaylistItem(songIndex, moveTarget)
         } else {
             addMediaItem(targetIndex, song.toMediaItem())
             SongListUtil.saveSong(song, targetIndex)
         }
     } else {
         setMediaItem(song.toMediaItem())
-        SongListUtil.saveSong(song)
+        SongListUtil.saveSongList(listOf(song))
     }
 }
 
@@ -130,7 +137,7 @@ fun Player.removeSong(mediaId: String) {
     val songIndex = currentMediaItems.indexOfFirst { it.mediaId == mediaId }
     if (songIndex != -1) {
         removeMediaItem(songIndex)
-        SongListUtil.removePlaylistItem(mediaId)
+        SongListUtil.removePlaylistItemAt(songIndex, mediaId)
     }
 }
 

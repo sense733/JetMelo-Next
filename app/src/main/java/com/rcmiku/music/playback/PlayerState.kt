@@ -120,6 +120,7 @@ internal class PlayerStateImpl(
     @Volatile
     private var autoSkipNextOnError: Boolean = false
     private var consecutiveErrorSkips = 0
+    private var isPendingErrorSkipTransition = false
 
     override var remainingTime by mutableLongStateOf(0L)
         private set
@@ -256,7 +257,12 @@ internal class PlayerStateImpl(
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             this@PlayerStateImpl.currentMediaItem = mediaItem
-            consecutiveErrorSkips = 0
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && isPendingErrorSkipTransition) {
+                isPendingErrorSkipTransition = false
+            } else {
+                consecutiveErrorSkips = 0
+                isPendingErrorSkipTransition = false
+            }
         }
 
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
@@ -283,6 +289,7 @@ internal class PlayerStateImpl(
             this@PlayerStateImpl.playbackState = playbackState
             if (playbackState == Player.STATE_READY) {
                 consecutiveErrorSkips = 0
+                isPendingErrorSkipTransition = false
             }
         }
 
@@ -363,8 +370,11 @@ internal class PlayerStateImpl(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            if (autoSkipNextOnError && player.hasNextMediaItem() && consecutiveErrorSkips < MAX_CONSECUTIVE_ERROR_SKIPS) {
+            val hasAnotherItem = player.mediaItemCount > 1 &&
+                player.nextMediaItemIndex != player.currentMediaItemIndex
+            if (autoSkipNextOnError && player.hasNextMediaItem() && hasAnotherItem && consecutiveErrorSkips < MAX_CONSECUTIVE_ERROR_SKIPS) {
                 consecutiveErrorSkips++
+                isPendingErrorSkipTransition = true
                 player.seekToNext()
                 player.prepare()
                 player.playWhenReady = true

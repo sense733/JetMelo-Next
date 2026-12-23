@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         playerController = PlayerController
+        playerController.retain()
         AppUpdateManager.init(applicationContext)
         setContent {
             val themeMode by rememberEnumPreference(themeModeKey, ThemeMode.SYSTEM)
@@ -111,7 +112,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        playerController.release()
+        playerController.releaseIfIdle(isFinishing)
     }
 }
 

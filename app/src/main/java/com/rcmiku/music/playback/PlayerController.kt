@@ -20,8 +20,22 @@ object PlayerController {
     val context: Context?
         get() = if (::appContext.isInitialized) appContext else null
     private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var activeRefCount = 0
     var controller by mutableStateOf<MediaController?>(null)
         private set
+
+    fun retain() {
+        activeRefCount++
+    }
+
+    fun releaseIfIdle(isFinishing: Boolean) {
+        if (activeRefCount > 0) {
+            activeRefCount--
+        }
+        if (isFinishing && activeRefCount == 0) {
+            release()
+        }
+    }
 
     private fun createSessionToken(): SessionToken {
         return SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))

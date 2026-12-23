@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.util.UnstableApi
@@ -50,6 +49,7 @@ import com.rcmiku.music.constants.allowMixWithOtherAppsKey
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.songCacheLimitKey
 import com.rcmiku.music.constants.use40DpIconKey
+import com.rcmiku.music.FavoriteSongIds
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.updateMediaItemUri
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
@@ -76,6 +76,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import android.widget.Toast
 import androidx.media3.common.Player.STATE_ENDED
+import java.io.IOException
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -85,7 +86,10 @@ class PlaybackService : MediaSessionService() {
     private var lastLayoutKey: Triple<Boolean, Boolean, Boolean>? = null
     private var favoriteSongIds: List<Long> by mutableStateOf(emptyList())
     private var use40DpIcon by mutableStateOf(false)
-    private var audioQuality by mutableStateOf(SongLevel.STANDARD)
+    @Volatile
+    private var audioQuality: SongLevel = SongLevel.STANDARD
+    @Volatile
+    private var audioQualityLoaded = false
     private var audioManager: AudioManager? = null
     private var allowMixWithOtherApps = false
     private var wasRecordingActive = false
@@ -130,12 +134,7 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
-        scope.launch(Dispatchers.IO) {
-            applicationContext.dataStore.data
-                .map { it[audioQualityKey].toEnum(SongLevel.STANDARD) }
-                .distinctUntilChanged()
-                .collect { audioQuality = it }
-        }
+        observeAudioQualityPreference()
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider(
                 this,
@@ -165,56 +164,46 @@ class PlaybackService : MediaSessionService() {
             }
 
         audioManager = getSystemService(AudioManager::class.java)
-        val (initialAllowMix, initialCacheLimit) = runBlocking(Dispatchers.IO) {
-            runCatching {
-                withTimeout(1_000L) {
-                    val prefs = applicationContext.dataStore.data
-                        .catch { emit(emptyPreferences()) }
-                        .first()
-                    val allowMix = prefs[allowMixWithOtherAppsKey] ?: false
-                    val cacheLimit = prefs[songCacheLimitKey].toEnum(SongCacheLimit.GB_1)
-                    allowMix to cacheLimit
-                }
-            }.getOrDefault(false to SongCacheLimit.GB_1)
-        }
-
         LyricDiskCache.init(applicationContext)
-        val songCache = SongCacheManager.getCache(applicationContext, initialCacheLimit)
+        val songCache = SongCacheManager.getCache(applicationContext, SongCacheLimit.GB_1)
 
         val player = ExoPlayer.Builder(this, audioOnlyRenderersFactory)
             .apply {
                 setAudioAttributes(
                     PlaybackFocusPolicy.musicAudioAttributes,
-                    PlaybackFocusPolicy.shouldHandleAudioFocus(initialAllowMix)
+                    PlaybackFocusPolicy.shouldHandleAudioFocus(false)
                 )
                 val resolvingDataSourceFactory = ResolvingDataSource.Factory(
                     DefaultHttpDataSource.Factory()
                 ) { dataSpec ->
                     runBlocking {
+                        if (!audioQualityLoaded) {
+                            val initialQuality = runCatching {
+                                withTimeout(1_000L) {
+                                    applicationContext.dataStore.data
+                                        .catch { emit(emptyPreferences()) }
+                                        .first()[audioQualityKey]
+                                        .toEnum(SongLevel.STANDARD)
+                                }
+                            }.getOrDefault(SongLevel.STANDARD)
+                            audioQuality = initialQuality
+                            audioQualityLoaded = true
+                        }
+                        val currentQuality = audioQuality
                         val songId = dataSpec.uri.path.orEmpty().substringAfterLast("/").substringBefore("_")
                         val resolvedUri = try {
                             withTimeout(15_000L) {
-                                updateMediaItemUri(songId, audioQuality)
+                                updateMediaItemUri(songId, currentQuality)
                             }
                         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                            throw PlaybackException(
-                                "Timeout resolving song uri for $songId",
-                                e,
-                                PlaybackException.ERROR_CODE_REMOTE_ERROR
-                            )
+                            throw IOException("Timeout resolving song uri for $songId", e)
+                        } catch (e: IOException) {
+                            throw e
                         } catch (e: Exception) {
-                            throw PlaybackException(
-                                "Failed to resolve song uri for $songId",
-                                e,
-                                PlaybackException.ERROR_CODE_REMOTE_ERROR
-                            )
+                            throw IOException("Failed to resolve song uri for $songId", e)
                         }
                         if (resolvedUri == null) {
-                            throw PlaybackException(
-                                "Resolved uri is null for $songId",
-                                null,
-                                PlaybackException.ERROR_CODE_REMOTE_ERROR
-                            )
+                            throw IOException("Resolved uri is null for $songId")
                         }
                         dataSpec.withUri(resolvedUri)
                     }
@@ -223,7 +212,8 @@ class PlaybackService : MediaSessionService() {
                     .setCache(songCache)
                     .setUpstreamDataSourceFactory(resolvingDataSourceFactory)
                     .setCacheKeyFactory { dataSpec ->
-                        dataSpec.key ?: SongCacheManager.buildCacheKey(dataSpec.uri.toString(), audioQuality)
+                        val currentQuality = audioQuality
+                        dataSpec.key ?: SongCacheManager.buildCacheKey(dataSpec.uri.toString(), currentQuality)
                     }
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
@@ -257,7 +247,7 @@ class PlaybackService : MediaSessionService() {
             .setCustomLayout(ImmutableList.of(favoriteButton, shuffleButton)).build()
         observeIconPreference()
         observeFavoriteSongIds()
-        applyMixPlaybackPolicy(initialAllowMix)
+        applyMixPlaybackPolicy(false)
         observeAllowMixPreference()
         observeSongCacheLimitPreference()
     }
@@ -284,9 +274,9 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
-    fun updateCustomLayout() {
+    fun updateCustomLayout(isFavoriteOverride: Boolean? = null) {
         val currentMediaId = mediaSession?.player?.currentMediaItem?.mediaId?.toLongOrNull()
-        val isFavorite = currentMediaId != null && favoriteSongIds.contains(currentMediaId)
+        val isFavorite = isFavoriteOverride ?: (currentMediaId != null && favoriteSongIds.contains(currentMediaId))
         val isShuffle = mediaSession?.player?.shuffleModeEnabled != false
         val key = Triple(isFavorite, isShuffle, use40DpIcon)
         if (lastLayoutKey == key) return
@@ -306,12 +296,13 @@ class PlaybackService : MediaSessionService() {
 
     private fun toggleLike(like: Boolean, songId: Long) {
         scope.launch {
+            val isCurrent = mediaSession?.player?.currentMediaItem?.mediaId?.toLongOrNull() == songId
+            updateCustomLayout(isFavoriteOverride = if (isCurrent) like else null)
             if (like) {
                 FavoriteSongIdsUtil.addSongId(applicationContext, songId)
             } else {
                 FavoriteSongIdsUtil.removeSongId(applicationContext, songId)
             }
-            updateCustomLayout()
             withContext(Dispatchers.IO) {
                 AccountApi.songLike(like, songId)
             }.onSuccess {
@@ -323,7 +314,8 @@ class PlaybackService : MediaSessionService() {
                     } else {
                         FavoriteSongIdsUtil.addSongId(applicationContext, songId)
                     }
-                    updateCustomLayout()
+                    val stillCurrent = mediaSession?.player?.currentMediaItem?.mediaId?.toLongOrNull() == songId
+                    updateCustomLayout(isFavoriteOverride = if (stillCurrent) !like else null)
                     Toast.makeText(
                         applicationContext,
                         applicationContext.getString(R.string.operation_failed),
@@ -334,9 +326,23 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun observeAudioQualityPreference() {
+        scope.launch(Dispatchers.IO) {
+            applicationContext.dataStore.data
+                .catch { emit(emptyPreferences()) }
+                .map { it[audioQualityKey].toEnum(SongLevel.STANDARD) }
+                .distinctUntilChanged()
+                .collect {
+                    audioQuality = it
+                    audioQualityLoaded = true
+                }
+        }
+    }
+
     private fun observeIconPreference() {
         scope.launch {
             applicationContext.dataStore.data
+                .catch { emit(emptyPreferences()) }
                 .map { it[use40DpIconKey] ?: false }
                 .distinctUntilChanged()
                 .collect {
@@ -349,6 +355,7 @@ class PlaybackService : MediaSessionService() {
     private fun observeFavoriteSongIds() {
         scope.launch {
             applicationContext.favoriteSongIdsDatastore.data
+                .catch { emit(FavoriteSongIds.getDefaultInstance()) }
                 .distinctUntilChanged()
                 .collect {
                     favoriteSongIds = it.songIdsList

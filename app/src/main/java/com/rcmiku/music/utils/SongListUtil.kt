@@ -7,6 +7,11 @@ import com.rcmiku.ncmapi.model.CloudSong
 import com.rcmiku.ncmapi.model.Radio
 import com.rcmiku.ncmapi.model.Song
 import com.rcmiku.ncmapi.utils.json
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -46,53 +51,94 @@ data class PlaylistItem(
 object SongListUtil {
 
     private const val SONG_LIST = "song_list.json"
+    @Volatile
     private var file: File? = null
     private var playlistItems: List<PlaylistItem> = emptyList()
+    private var lastPersistedItems: List<PlaylistItem> = emptyList()
+    private var isLoaded = false
     private val lock = Any()
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistChannel = Channel<Pair<File, List<PlaylistItem>>>(Channel.CONFLATED)
 
     private val strictJson = Json {
         ignoreUnknownKeys = false
         coerceInputValues = false
     }
 
-    fun init(file: File) {
+    init {
+        persistScope.launch {
+            for ((dir, snapshot) in persistChannel) {
+                if (writePlaylistToDisk(dir, snapshot)) {
+                    synchronized(lock) {
+                        lastPersistedItems = snapshot
+                    }
+                } else {
+                    synchronized(lock) {
+                        if (playlistItems === snapshot) {
+                            playlistItems = lastPersistedItems
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun init(file: File) = synchronized(lock) {
         if (!file.exists()) {
             file.parentFile?.mkdirs()
             file.mkdir()
         }
         this.file = file
+        playlistItems = emptyList()
+        lastPersistedItems = emptyList()
+        isLoaded = false
     }
 
     fun saveSong(song: Song) = synchronized(lock) {
+        ensureLoadedLocked()
         val updated = playlistItems.toMutableList()
         updated.add(PlaylistItem(type = PlaylistItemType.SONG, song = song))
-        savePlaylist(updated)
+        enqueueSaveLocked(updated)
     }
 
     fun saveSong(song: Song, index: Int) = synchronized(lock) {
+        ensureLoadedLocked()
         val updated = playlistItems.toMutableList()
         val targetIndex = index.coerceIn(0, updated.size)
         updated.add(targetIndex, PlaylistItem(type = PlaylistItemType.SONG, song = song))
-        savePlaylist(updated)
+        enqueueSaveLocked(updated)
+    }
+
+    fun movePlaylistItem(fromIndex: Int, toIndex: Int) = synchronized(lock) {
+        ensureLoadedLocked()
+        if (fromIndex !in playlistItems.indices) return
+        val updated = playlistItems.toMutableList()
+        val item = updated.removeAt(fromIndex)
+        val targetIndex = toIndex.coerceIn(0, updated.size)
+        updated.add(targetIndex, item)
+        enqueueSaveLocked(updated)
     }
 
     fun removeSong(songId: Long) = synchronized(lock) {
+        ensureLoadedLocked()
         val updated = playlistItems.toMutableList()
         updated.removeIf { item ->
             item.song?.id == songId ||
                 item.cloudSong?.simpleSong?.id == songId ||
                 item.radio?.mainSong?.id == songId
         }
-        savePlaylist(updated)
+        enqueueSaveLocked(updated)
     }
 
     fun removePlaylistItem(mediaId: String) = synchronized(lock) {
+        ensureLoadedLocked()
         val updated = playlistItems.toMutableList()
         updated.removeIf { it.mediaId == mediaId }
-        savePlaylist(updated)
+        enqueueSaveLocked(updated)
     }
 
     fun removePlaylistItemAt(index: Int, expectedMediaId: String) = synchronized(lock) {
+        ensureLoadedLocked()
         val updated = playlistItems.toMutableList()
         val match = updated.getOrNull(index)?.toMediaItem()?.mediaId == expectedMediaId
         if (match) {
@@ -103,7 +149,7 @@ object SongListUtil {
                 updated.removeAt(fallbackIndex)
             }
         }
-        savePlaylist(updated)
+        enqueueSaveLocked(updated)
     }
 
     fun saveSongList(songList: List<Song>) {
@@ -111,20 +157,8 @@ object SongListUtil {
     }
 
     fun savePlaylist(items: List<PlaylistItem>) = synchronized(lock) {
-        val dir = file ?: return
-        this.playlistItems = items
-        val jsonStr = json.encodeToString<List<PlaylistItem>>(items)
-        val atomicFile = AtomicFile(File(dir, SONG_LIST))
-        var stream: FileOutputStream? = null
-        try {
-            stream = atomicFile.startWrite()
-            stream.write(jsonStr.toByteArray(Charsets.UTF_8))
-            atomicFile.finishWrite(stream)
-        } catch (e: Exception) {
-            if (stream != null) {
-                atomicFile.failWrite(stream)
-            }
-        }
+        isLoaded = true
+        enqueueSaveLocked(items)
     }
 
     fun loadSongList(): List<Song>? = synchronized(lock) {
@@ -133,11 +167,36 @@ object SongListUtil {
     }
 
     fun loadPlaylist(): List<PlaylistItem>? = synchronized(lock) {
+        if (isLoaded) return playlistItems
+        val parsed = readPlaylistFromDiskLocked() ?: return null
+        playlistItems = parsed
+        lastPersistedItems = parsed
+        isLoaded = true
+        return parsed
+    }
+
+    private fun ensureLoadedLocked() {
+        if (isLoaded) return
+        val parsed = readPlaylistFromDiskLocked()
+        if (parsed != null) {
+            playlistItems = parsed
+            lastPersistedItems = parsed
+        }
+        isLoaded = true
+    }
+
+    private fun enqueueSaveLocked(items: List<PlaylistItem>) {
+        val dir = file ?: return
+        playlistItems = items
+        persistChannel.trySend(dir to items)
+    }
+
+    private fun readPlaylistFromDiskLocked(): List<PlaylistItem>? {
         val dir = file ?: return null
         val targetFile = File(dir, SONG_LIST)
         if (!targetFile.exists()) return null
         val atomicFile = AtomicFile(targetFile)
-        val parsed = runCatching {
+        return runCatching {
             val content = atomicFile.readFully().toString(Charsets.UTF_8)
             runCatching {
                 val items = strictJson.decodeFromString<List<PlaylistItem>>(content)
@@ -154,7 +213,22 @@ object SongListUtil {
             targetFile.renameTo(targetFile.resolveSibling("song_list.json.bak"))
             emptyList()
         }
-        playlistItems = parsed
-        return parsed
+    }
+
+    private fun writePlaylistToDisk(dir: File, items: List<PlaylistItem>): Boolean {
+        val jsonStr = json.encodeToString<List<PlaylistItem>>(items)
+        val atomicFile = AtomicFile(File(dir, SONG_LIST))
+        var stream: FileOutputStream? = null
+        return try {
+            stream = atomicFile.startWrite()
+            stream.write(jsonStr.toByteArray(Charsets.UTF_8))
+            atomicFile.finishWrite(stream)
+            true
+        } catch (_: Exception) {
+            if (stream != null) {
+                atomicFile.failWrite(stream)
+            }
+            false
+        }
     }
 }

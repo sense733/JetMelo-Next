@@ -7,6 +7,7 @@ import com.rcmiku.ncmapi.model.Song
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +58,8 @@ class PlaylistRepository @Inject constructor() {
                         semaphore.withPermit {
                             getPlaylistDetail(id = id, limit = limit, forceRefresh = false)
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Throwable) {
                     } finally {
                         preloadingIds.remove(id)
